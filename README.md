@@ -23,7 +23,7 @@ Written in Rust. Version 2 is a complete rewrite of the original Flutter app.
 **Linux** — extract and run:
 
 ```bash
-tar -xzf freqtrade-visualizer-v2.1.1-linux-x64.tar.gz
+tar -xzf freqtrade-visualizer-v2.2.0-linux-x64.tar.gz
 ./freqtrade-visualizer/freqtrade
 ```
 
@@ -31,7 +31,7 @@ Or install it properly for your user — a launcher entry and icon, no root,
 nothing outside `~/.local`:
 
 ```bash
-scripts/install-linux.sh freqtrade-visualizer-v2.1.1-linux-x64.tar.gz
+scripts/install-linux.sh freqtrade-visualizer-v2.2.0-linux-x64.tar.gz
 scripts/install-linux.sh --uninstall     # leaves your bots and trades alone
 ```
 
@@ -43,18 +43,21 @@ config), reachable from the device.
 
 ## What it does
 
-- **Open trades** — portfolio value, free and staked balance, live P/L, and each
-  position tinted by outcome. Force-exit places a limit order at the current bid,
-  after showing you the P/L you would realise.
-- **Closed trades** — realised profit and full history, newest first.
-- **Dashboard** — cumulative profit chart, win rate, profit factor, average
-  duration, drawdown, and the bot's configuration.
+- **Open trades** — portfolio value, free and staked balance, and live P/L. Tap a
+  trade to see its entry, current price and stake, and to close it (all of it or
+  part) or add to it. Closing places a limit order at the current bid, after
+  showing you the P/L you would realise.
+- **Closed trades** — realised profit, win rate, and full history grouped by day.
+- **Stats** — cumulative profit, extended to where it stands with your open trades
+  included, plus win rate, profit factor, holding time, drawdown and the bot's
+  configuration.
 - **Chart** — price history with your entries and exits drawn on it: triangles for
   entries pointing up for longs and down for shorts, dots for exits coloured by
   outcome, joined by a line.
 - **Logs** — the bot's own output, with levels highlighted.
-- **Multiple bots** — add as many as you like, reorder by dragging, switch from
-  the header.
+- **Multiple bots** — add as many as you like and switch from the header. Each
+  shows whether it is online and how many trades it has open.
+- **Light and dark** themes.
 
 ### Offline
 
@@ -65,8 +68,8 @@ saying how stale they are. It reconnects on its own when the bot returns.
 ### Live
 
 Values update by themselves while the app is open — no pull-to-refresh needed,
-though it is there. The app only polls while you are looking at it, so it is not
-waking your radio in the background.
+though it is there (F5 on desktop). The app only polls while you are looking at
+it, so it is not waking your radio in the background.
 
 ## How it works
 
