@@ -1,8 +1,10 @@
 //! Shared helpers for screens that load one aggregated payload.
 
+use dioxus::prelude::*;
 use time::OffsetDateTime;
 
 use crate::format;
+use crate::state::App;
 
 /// The current time in epoch milliseconds.
 ///
@@ -14,13 +16,30 @@ use crate::format;
 /// It only ever fired on the offline path, because that is the only branch
 /// that asks what time it is.
 #[cfg(target_arch = "wasm32")]
-fn now_millis() -> i64 {
+pub fn now_millis() -> i64 {
     js_sys::Date::now() as i64
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn now_millis() -> i64 {
+pub fn now_millis() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// Calls `refresh` whenever the user pulls the screen down to refresh.
+///
+/// Only a change after mount counts: the effect also runs once when the
+/// screen appears, and that must not force a refetch the screen's own
+/// resource is already making.
+pub fn use_pull_refresh(mut refresh: impl FnMut() + 'static) {
+    let pull = App::get().pull;
+    let mut seen = use_signal(|| *pull.peek());
+    use_effect(move || {
+        let now = pull();
+        if now != *seen.peek() {
+            seen.set(now);
+            refresh();
+        }
+    });
 }
 
 /// Formats a sync time for the offline banner, e.g. "3m ago".

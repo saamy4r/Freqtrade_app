@@ -1,14 +1,15 @@
-//! Dashboard: cumulative profit, performance, and the bot's configuration.
+//! Stats (was Dashboard): cumulative profit, performance, and the bot's
+//! configuration.
 
 use dioxus::prelude::*;
 
-use ft_types::api::Dashboard as DashboardData;
+use ft_types::api::{Dashboard as DashboardData, SeriesUnit};
 use ft_types::freqtrade::BotConfig;
 
 use crate::api;
-use crate::components::{ErrorView, OfflineBanner, ProfitChart};
+use crate::components::{ErrorView, Hero, HeroFigure, Ic, Icon, Loading, OfflineBanner, ProfitChart};
 use crate::format::{self, Tone};
-use crate::screens::loader::synced_label;
+use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
 
 #[component]
@@ -41,11 +42,12 @@ pub fn Dashboard() -> Element {
         force.set(true);
         data.restart();
     };
+    use_pull_refresh(refresh);
 
     rsx! {
-        div { class: "content",
+        div { class: "screen",
             match &*data.read_unchecked() {
-                None | Some(None) => rsx! { div { class: "empty", span { class: "spinner" } } },
+                None | Some(None) => rsx! { Loading {} },
                 Some(Some(Err(e))) => rsx! {
                     ErrorView {
                         kind: e.kind,
@@ -55,84 +57,149 @@ pub fn Dashboard() -> Element {
                 },
                 Some(Some(Ok(envelope))) => {
                     let d: &DashboardData = &envelope.data;
+                    let p = &d.profit;
                     let currency = d.stake_currency.clone();
-                    let overall = d.profit.profit_closed_coin;
-                    let tone = Tone::of(overall);
+                    let overall = p.profit_closed_coin;
+                    let tone = Tone::of(overall).class();
+
+                    // The range the chart covers, or failing that, the range
+                    // of trading the summary knows about.
+                    let range = match (d.series.points.first(), d.series.points.last()) {
+                        (Some(a), Some(b)) if d.series.points.len() > 1 => Some((a.time, b.time)),
+                        _ => p.first_trade_timestamp.zip(p.latest_trade_timestamp),
+                    };
+
+                    let decided = p.winning_trades + p.losing_trades;
+                    let win_ratio = (decided > 0).then(|| p.winning_trades as f64 / decided as f64);
+                    let avg = p.profit_closed_percent_mean / 100.0;
+                    let pf = p.profit_factor;
+
+                    // Unrealised P/L is what "all" profit has on top of closed
+                    // profit. Both come from the same /profit snapshot, so the
+                    // difference is consistent with the realised figure above.
+                    // Converted to the series' unit, then added to its end.
+                    let open_count = p.trade_count - p.closed_trade_count;
+                    let unrealised = p.profit_all_coin - p.profit_closed_coin;
+                    let live_point = d.series.points.last().filter(|_| open_count > 0).map(|end| {
+                        let delta = match d.series.unit {
+                            SeriesUnit::Percent if p.starting_capital > 0.0 => unrealised / p.starting_capital * 100.0,
+                            _ => unrealised,
+                        };
+                        end.cumulative + delta
+                    });
 
                     rsx! {
                         if envelope.stale {
                             OfflineBanner { last_synced: synced_label(envelope.last_synced) }
                         }
 
-                        // The headline is a number, not a chart: "how am I
-                        // doing" is a single value, and the chart answers the
-                        // different question of how it got there.
-                        div { class: "hero hero--{tone.class()}",
-                            div { class: "hero__label", "Realised profit" }
-                            div { class: "hero__value",
-                                "{format::signed_money(overall, &currency)}"
+                        Hero { right: 20.0, top: 0.0, class: "hero--chart",
+                            div { class: "hero__row",
+                                div { class: "hero__block",
+                                    span { class: "hero__label", "Realised profit" }
+                                    HeroFigure {
+                                        value: format::signed(overall, 2),
+                                        unit: currency.clone(),
+                                        tone: "on-{tone}",
+                                        small: true,
+                                    }
+                                }
+                                if let Some((from, to)) = range {
+                                    span { class: "hero__chip", "{format::date_range(from, to)}" }
+                                }
                             }
-                            div { class: "hero__sub",
-                                "{d.profit.closed_trade_count} closed trades"
-                                if d.profit.winning_trades + d.profit.losing_trades > 0 {
-                                    " · {d.profit.winning_trades}W / {d.profit.losing_trades}L"
+                            ProfitChart { series: d.series.clone(), live: live_point }
+                        }
+
+                        div { class: "tiles",
+                            div { class: "tile",
+                                div { class: "tile__split",
+                                    div { class: "tile__stack",
+                                        span { class: "tile__label", "Win rate" }
+                                        span { class: "tile__value",
+                                            match win_ratio {
+                                                Some(r) => format!("{:.0}%", r * 100.0),
+                                                None => "—".to_owned(),
+                                            }
+                                        }
+                                    }
+                                    if let Some(r) = win_ratio {
+                                        svg { class: "donut", width: "44", height: "44", view_box: "0 0 44 44", "aria-hidden": "true",
+                                            circle { class: "donut__track", cx: "22", cy: "22", r: "16" }
+                                            circle {
+                                                class: "donut__value",
+                                                cx: "22", cy: "22", r: "16",
+                                                stroke_dasharray: "{r * 100.53:.1} 100.53",
+                                                transform: "rotate(-90 22 22)",
+                                            }
+                                        }
+                                    }
+                                }
+                                span { class: "tile__note", "{p.winning_trades} won · {p.losing_trades} lost" }
+                            }
+
+                            div { class: "tile",
+                                span { class: "tile__label", "Profit factor" }
+                                span { class: if pf > 0.0 && pf < 1.0 { "tile__value tone-loss" } else { "tile__value" },
+                                    if pf > 0.0 { "{pf:.2}" } else { "—" }
+                                }
+                                if pf > 0.0 {
+                                    div {
+                                        class: "gauge",
+                                        role: "img",
+                                        "aria-label": if pf < 1.0 { "{pf:.2}, below break-even 1.0" } else { "{pf:.2}, above break-even 1.0" },
+                                        span { class: "gauge__fill", style: "width:{(pf / 2.0).min(1.0) * 100.0:.1}%" }
+                                        span { class: "gauge__mark" }
+                                    }
+                                    span { class: "tile__note", "break-even at 1.0" }
+                                }
+                            }
+
+                            div { class: "tile",
+                                span { class: "tile__label", "Avg profit / trade" }
+                                span { class: "tile__value tone-{Tone::of(avg).class()}", "{format::percent(avg)}" }
+                            }
+                            div { class: "tile",
+                                span { class: "tile__label", "Avg holding time" }
+                                span { class: "tile__value",
+                                    {p.avg_duration.as_deref().map(format::freqtrade_duration).unwrap_or_else(|| "—".into())}
+                                }
+                            }
+                            div { class: "tile",
+                                span { class: "tile__label", "Volume" }
+                                span { class: "tile__value", "{format::number(p.trading_volume, 2)}" }
+                            }
+                            div { class: "tile",
+                                span { class: "tile__label", "Max drawdown" }
+                                // Freqtrade reports the magnitude, and a
+                                // drawdown is a loss by definition, so a "+"
+                                // in front of it reads as a gain.
+                                span { class: "tile__value", "{format::magnitude_percent(p.max_drawdown)}" }
+                            }
+                            div { class: "tile tile--wide",
+                                div { class: "tile__row",
+                                    span { class: "trophy", Icon { icon: Ic::Trophy, size: 20, stroke: 1.9 } }
+                                    div { class: "tile__stack tile__stack--tight",
+                                        span { class: "tile__label", "Best pair" }
+                                        span { class: "tile__value tile__value--pair",
+                                            {p.best_pair.as_deref().map(|b| b.split(':').next().unwrap_or(b).to_owned()).unwrap_or_else(|| "—".into())}
+                                        }
+                                    }
+                                    if p.best_pair.is_some() && p.best_pair_profit_ratio != 0.0 {
+                                        span { class: "pill pill--{Tone::of(p.best_pair_profit_ratio).class()}",
+                                            "{format::percent(p.best_pair_profit_ratio)}"
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        div { class: "section",
-                            span { class: "section__title", "Cumulative profit" }
-                            button {
-                                class: "section__action",
-                                onclick: move |_| refresh(),
-                                "Refresh"
+                        section { class: "section",
+                            div { class: "section__head",
+                                h2 { class: "section__title section__title--small", "Configuration" }
                             }
+                            ConfigList { config: d.config.clone(), currency: currency.clone() }
                         }
-                        ProfitChart { series: d.series.clone() }
-
-                        div { class: "section", span { class: "section__title", "Performance" } }
-                        div { class: "tiles",
-                            Tile {
-                                label: "Avg profit / trade".to_string(),
-                                value: format::percent(d.profit.profit_closed_percent_mean / 100.0),
-                            }
-                            Tile {
-                                label: "Win rate".to_string(),
-                                value: win_rate(&d.profit.winning_trades, &d.profit.losing_trades),
-                            }
-                            Tile {
-                                label: "Profit factor".to_string(),
-                                value: if d.profit.profit_factor > 0.0 {
-                                    format!("{:.2}", d.profit.profit_factor)
-                                } else { "—".to_string() },
-                            }
-                            Tile {
-                                label: "Avg duration".to_string(),
-                                value: d.profit.avg_duration.clone().unwrap_or_else(|| "—".into()),
-                            }
-                            Tile {
-                                label: "Best pair".to_string(),
-                                value: d.profit.best_pair.clone().unwrap_or_else(|| "—".into()),
-                            }
-                            Tile {
-                                label: "Trading volume".to_string(),
-                                value: format::money(d.profit.trading_volume, &currency),
-                            }
-                            Tile {
-                                label: "Free balance".to_string(),
-                                value: format::money(d.free_balance, &currency),
-                            }
-                            Tile {
-                                label: "Max drawdown".to_string(),
-                                // Freqtrade reports the magnitude, and a
-                                // drawdown is a loss by definition, so a "+"
-                                // in front of it reads as a gain.
-                                value: format::magnitude_percent(d.profit.max_drawdown),
-                            }
-                        }
-
-                        div { class: "section", span { class: "section__title", "Configuration" } }
-                        ConfigTiles { config: d.config.clone(), currency: currency.clone() }
                     }
                 }
             }
@@ -141,17 +208,7 @@ pub fn Dashboard() -> Element {
 }
 
 #[component]
-fn Tile(label: String, value: String) -> Element {
-    rsx! {
-        div { class: "tile",
-            span { class: "tile__label", "{label}" }
-            span { class: "tile__value", "{value}" }
-        }
-    }
-}
-
-#[component]
-fn ConfigTiles(config: BotConfig, currency: String) -> Element {
+fn ConfigList(config: BotConfig, currency: String) -> Element {
     let stake = if config.stake_amount.is_unlimited() {
         "Unlimited".to_owned()
     } else {
@@ -166,31 +223,31 @@ fn ConfigTiles(config: BotConfig, currency: String) -> Element {
         format::percent(config.stoploss)
     };
 
+    let rows: Vec<(&str, String)> = vec![
+        ("Strategy", config.strategy.clone().unwrap_or_else(|| "—".into())),
+        ("Exchange", config.exchange.clone()),
+        ("Trading mode", config.trading_mode.clone()),
+        ("Timeframe", config.timeframe.clone().unwrap_or_else(|| "—".into())),
+        ("Stake amount", stake),
+        ("Max open trades", config.max_open_trades_display()),
+        ("Stoploss", stoploss),
+        ("Stoploss on exchange", yes_no(config.stoploss_on_exchange)),
+        ("Shorting", yes_no(config.short_allowed)),
+        ("Version", config.version.clone()),
+    ];
+
     rsx! {
-        div { class: "tiles",
-            Tile { label: "Strategy".to_string(), value: config.strategy.clone().unwrap_or_else(|| "—".into()) }
-            Tile { label: "Exchange".to_string(), value: config.exchange.clone() }
-            Tile { label: "Trading mode".to_string(), value: config.trading_mode.clone() }
-            Tile { label: "Timeframe".to_string(), value: config.timeframe.clone().unwrap_or_else(|| "—".into()) }
-            Tile { label: "Stake amount".to_string(), value: stake }
-            Tile { label: "Max open trades".to_string(), value: config.max_open_trades_display() }
-            Tile { label: "Stoploss".to_string(), value: stoploss }
-            Tile { label: "Stoploss on exchange".to_string(), value: yes_no(config.stoploss_on_exchange) }
-            Tile { label: "Shorting".to_string(), value: yes_no(config.short_allowed) }
-            Tile { label: "Version".to_string(), value: config.version.clone() }
+        div { class: "card card--list",
+            for (label, value) in rows {
+                div { key: "{label}", class: "kv",
+                    span { class: "kv__label", "{label}" }
+                    span { class: "kv__value", "{value}" }
+                }
+            }
         }
     }
 }
 
 fn yes_no(value: bool) -> String {
     if value { "Yes" } else { "No" }.to_owned()
-}
-
-/// Win rate, or an em dash when there is nothing to divide.
-fn win_rate(wins: &i64, losses: &i64) -> String {
-    let total = wins + losses;
-    if total == 0 {
-        return "—".to_owned();
-    }
-    format!("{:.0}%", *wins as f64 / total as f64 * 100.0)
 }

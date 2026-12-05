@@ -1,40 +1,41 @@
-//! Summary tiles and trade cards, shared by Open and Closed Trades.
+//! Trade rows, shared by Open and Closed Trades.
 
 use dioxus::prelude::*;
 
 use ft_types::freqtrade::Trade;
 
+use crate::components::icons::{Ic, Icon};
+use crate::components::ui::{Chip, Monogram, PlFigures};
 use crate::format::{self, Tone};
 
-/// One headline number with a label.
-#[component]
-pub fn StatTile(label: String, value: String, tone: Option<String>) -> Element {
-    let tone_class = tone
-        .map(|t| format!(" stat__value--{t}"))
-        .unwrap_or_default();
-    rsx! {
-        div { class: "stat",
-            div { class: "stat__label", "{label}" }
-            div { class: "stat__value{tone_class}", "{value}" }
-        }
+fn millis(t: Option<time::OffsetDateTime>) -> Option<i64> {
+    t.map(|d| (d.unix_timestamp_nanos() / 1_000_000) as i64)
+}
+
+fn symbol_of(trade: &Trade) -> String {
+    trade
+        .base_currency
+        .clone()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format::base_symbol(&trade.pair).to_owned())
+}
+
+fn side(trade: &Trade) -> &'static str {
+    if trade.is_short {
+        "Short"
+    } else {
+        "Long"
     }
 }
 
-/// A row of tiles.
+/// One open trade. Tapping the row expands it to show prices and actions; the
+/// screen keeps only one expanded at a time.
 #[component]
-pub fn StatRow(children: Element) -> Element {
-    rsx! { div { class: "stat-row", {children} } }
-}
-
-/// One trade.
-///
-/// The card is tinted by profit, as the legacy cards were, so the list can be
-/// read at a glance without parsing every number.
-#[component]
-pub fn TradeCard(
+pub fn OpenTradeRow(
     trade: Trade,
-    currency: String,
-    /// Shown only for open trades, and only when the bot is reachable.
+    expanded: bool,
+    on_toggle: EventHandler<()>,
+    /// Shown only when the bot is reachable.
     on_exit: Option<EventHandler<Trade>>,
     /// Manual DCA. Same visibility rules as `on_exit`.
     on_add: Option<EventHandler<Trade>>,
@@ -45,109 +46,134 @@ pub fn TradeCard(
     #[props(default)]
     cancelling: bool,
 ) -> Element {
-    let tone = Tone::of(trade.profit_ratio);
-    let is_open = trade.is_open;
-    let is_short = trade.is_short;
-    let pair = trade.pair.clone();
-    let profit_ratio = trade.profit_ratio;
-    let profit_abs = trade.profit_abs;
-    let stake_amount = trade.stake_amount;
-    let open_rate = trade.open_rate;
-    // The exit handler needs its own copy; everything above is read from the
-    // original before it moves into the closure.
-    let for_exit = trade.clone();
-    let for_add = trade.clone();
-    let for_cancel = trade.clone();
-    let pending = is_open && trade.has_open_orders;
+    let symbol = symbol_of(&trade);
+    let tone = Tone::of(trade.profit_ratio).class();
+    let pending = trade.is_open && trade.has_open_orders;
     let entries = trade.nr_of_successful_entries.filter(|n| *n > 1);
-
-    // Open trades compare against the live rate; closed ones against the exit.
-    let (rate_label, rate_value) = if is_open {
-        ("Current", trade.current_rate.unwrap_or(trade.open_rate))
+    let opened = millis(trade.opened_at());
+    let now = trade.current_rate.unwrap_or(trade.open_rate);
+    let change = if trade.open_rate > 0.0 {
+        (now - trade.open_rate) / trade.open_rate
     } else {
-        ("Close", trade.close_rate.unwrap_or(trade.open_rate))
+        0.0
     };
-
-    let opened = trade
-        .opened_at()
-        .map(|d| (d.unix_timestamp_nanos() / 1_000_000) as i64);
-    let closed = trade
-        .closed_at()
-        .map(|d| (d.unix_timestamp_nanos() / 1_000_000) as i64);
+    let (for_exit, for_add, for_cancel) = (trade.clone(), trade.clone(), trade.clone());
+    let has_actions = on_exit.is_some() || on_add.is_some();
 
     rsx! {
-        div { class: "trade trade--{tone.class()}",
-            div { class: "trade__head",
-                span { class: "trade__pair", "{pair}" }
-                span {
-                    class: if is_short { "chip chip--short" } else { "chip chip--long" },
-                    if is_short { "SHORT" } else { "LONG" }
+        div { class: if expanded { "row row--open" } else { "row" },
+            div {
+                class: "row__head",
+                role: "button",
+                "aria-expanded": "{expanded}",
+                onclick: move |_| on_toggle.call(()),
+                Monogram { symbol: symbol.clone() }
+                div { class: "row__main",
+                    div { class: "row__title",
+                        span { class: "row__symbol", "{symbol}" }
+                        Chip { label: side(&trade).to_string() }
+                        if pending {
+                            Chip { label: "Order pending".to_string(), accent: true }
+                        }
+                    }
+                    span { class: "row__sub",
+                        if let Some(ms) = opened { "Opened {format::datetime(ms)}" }
+                        if let Some(n) = entries { " · {n} entries" }
+                    }
                 }
-                if pending {
-                    span { class: "chip chip--pending", "ORDER PENDING" }
-                }
-                span { class: "trade__spacer" }
-                span { class: "trade__pct trade__pct--{tone.class()}",
-                    "{tone.arrow()} {format::percent(profit_ratio)}"
-                }
+                PlFigures { abs: trade.profit_abs, ratio: trade.profit_ratio }
             }
 
-            div { class: "trade__grid",
-                div { class: "trade__cell",
-                    span { class: "trade__cell-label", "Stake" }
-                    span { "{format::money(stake_amount, &currency)}" }
-                }
-                div { class: "trade__cell",
-                    span { class: "trade__cell-label", "Open" }
-                    span { "{format::price(open_rate)}" }
-                }
-                div { class: "trade__cell",
-                    span { class: "trade__cell-label", "{rate_label}" }
-                    span { "{format::price(rate_value)}" }
-                }
-                div { class: "trade__cell",
-                    span { class: "trade__cell-label", "P/L" }
-                    span { class: "trade__pl trade__pl--{tone.class()}",
-                        "{format::signed_money(profit_abs, &currency)}"
+            if expanded {
+                div { class: "row__detail",
+                    div { class: "prices",
+                        div { class: "prices__cell",
+                            span { class: "prices__label", "Entry" }
+                            span { class: "prices__value", "{format::price(trade.open_rate)}" }
+                        }
+                        span { class: "prices__arrow tone-{tone}", Icon { icon: Ic::ArrowRight, size: 18, stroke: 2.0 } }
+                        div { class: "prices__cell prices__cell--grow",
+                            span { class: "prices__label", "Now" }
+                            span { class: "prices__value",
+                                "{format::price(now)} "
+                                span { class: "prices__change tone-{tone}",
+                                    "{format::signed(change * 100.0, 1)}%"
+                                }
+                            }
+                        }
+                        div { class: "prices__cell prices__cell--end",
+                            span { class: "prices__label", "Stake" }
+                            span { class: "prices__value", "{format::number(trade.stake_amount, 2)}" }
+                        }
                     }
-                }
-            }
-
-            div { class: "trade__foot",
-                if let Some(ms) = opened {
-                    span { class: "muted", "Opened {format::datetime(ms)}" }
-                }
-                if let Some(ms) = closed {
-                    span { class: "muted", "· Closed {format::datetime(ms)}" }
-                }
-                if let Some(n) = entries {
-                    span { class: "muted", "· {n} entries" }
-                }
-                if on_exit.is_some() || on_add.is_some() {
-                    span { class: "trade__spacer" }
-                }
-                if let (true, Some(cancel)) = (pending, on_cancel_order) {
-                    button {
-                        class: "btn btn--small btn--ghost",
-                        disabled: cancelling,
-                        onclick: move |_| cancel.call(for_cancel.clone()),
-                        if cancelling { span { class: "spinner" } } else { "Cancel order" }
-                    }
-                } else if let Some(add) = on_add {
-                    button {
-                        class: "btn btn--small btn--ghost",
-                        onclick: move |_| add.call(for_add.clone()),
-                        "DCA"
-                    }
-                }
-                if let Some(exit) = on_exit {
-                    button {
-                        class: "btn btn--small btn--danger",
-                        onclick: move |_| exit.call(for_exit.clone()),
-                        "Exit"
+                    if has_actions {
+                        div { class: "row__actions",
+                            if let (true, Some(cancel)) = (pending, on_cancel_order) {
+                                button {
+                                    class: "btn btn--outline",
+                                    disabled: cancelling,
+                                    onclick: move |_| cancel.call(for_cancel.clone()),
+                                    if cancelling { span { class: "spinner" } } else { "Cancel order" }
+                                }
+                            } else if let Some(add) = on_add {
+                                button {
+                                    class: "btn btn--outline",
+                                    onclick: move |_| add.call(for_add.clone()),
+                                    "Add to position"
+                                }
+                            }
+                            if let Some(exit) = on_exit {
+                                button {
+                                    class: "btn",
+                                    onclick: move |_| exit.call(for_exit.clone()),
+                                    "Close trade"
+                                }
+                            }
+                        }
+                    } else {
+                        p { class: "row__note", "Actions are unavailable while the bot is offline." }
                     }
                 }
             }
         }
     }
+}
+
+/// One closed trade: `entry → exit · held 3d`.
+#[component]
+pub fn ClosedTradeRow(trade: Trade) -> Element {
+    let symbol = symbol_of(&trade);
+    let exit = trade.close_rate.unwrap_or(trade.open_rate);
+    let held = millis(trade.opened_at())
+        .zip(millis(trade.closed_at()))
+        .map(|(a, b)| format::duration((b - a) / 1000));
+
+    rsx! {
+        div { class: "row",
+            div { class: "row__head row__head--static",
+                Monogram { symbol: symbol.clone() }
+                div { class: "row__main",
+                    div { class: "row__title",
+                        span { class: "row__symbol", "{symbol}" }
+                        Chip { label: side(&trade).to_string() }
+                    }
+                    span { class: "row__sub row__sub--small",
+                        "{format::price(trade.open_rate)} → {format::price(exit)}"
+                        if let Some(h) = held { " · {h}" }
+                    }
+                }
+                PlFigures { abs: trade.profit_abs, ratio: trade.profit_ratio }
+            }
+        }
+    }
+}
+
+/// Epoch millis a closed trade closed at, for grouping by day.
+pub fn closed_millis(trade: &Trade) -> Option<i64> {
+    millis(trade.closed_at())
+}
+
+/// Epoch millis a trade opened at, for sorting.
+pub fn opened_millis(trade: &Trade) -> Option<i64> {
+    millis(trade.opened_at())
 }

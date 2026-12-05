@@ -5,28 +5,52 @@
 //! bars on a phone, wicks are narrower than a finger and add noise rather than
 //! information. Full OHLC is decoded and available (`ft_types::Candle`) if that
 //! judgement turns out to be wrong.
+//!
+//! The SVG stretches to its box, so markers and labels — which must keep their
+//! shape — are HTML laid over it, positioned by percentage.
 
 use dioxus::prelude::*;
 
 use ft_types::api::TradeOverlay;
 use ft_types::freqtrade::Candle;
 
+use crate::components::icons::{Ic, Icon};
 use crate::format::{self, Tone};
 
 const W: f64 = 1000.0;
-const H: f64 = 420.0;
-const PAD_L: f64 = 12.0;
-const PAD_R: f64 = 72.0; // price labels sit on the right, as on a trading chart
-const PAD_T: f64 = 14.0;
-const PAD_B: f64 = 28.0;
-const PLOT_W: f64 = W - PAD_L - PAD_R;
+const H: f64 = 400.0;
+const PAD_T: f64 = 30.0;
+const PAD_B: f64 = 10.0;
 const PLOT_H: f64 = H - PAD_T - PAD_B;
 
 /// Bars visible at once, matching the legacy window.
 const WINDOW: usize = 100;
 
+/// Gridline values for a range: a round step (1, 2 or 5 × 10ⁿ) giving about
+/// four lines, and the decimals that step needs.
+fn nice_ticks(lo: f64, hi: f64) -> (Vec<f64>, usize) {
+    let raw = (hi - lo) / 4.0;
+    if raw <= 0.0 || !raw.is_finite() {
+        return (vec![lo], 2);
+    }
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .iter()
+        .map(|m| m * magnitude)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * magnitude);
+    let decimals = (-step.log10().floor()).max(0.0) as usize;
+    let mut ticks = Vec::new();
+    let mut value = (lo / step).ceil() * step;
+    while value <= hi && ticks.len() < 8 {
+        ticks.push(value);
+        value += step;
+    }
+    (ticks, decimals)
+}
+
 #[component]
-pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>) -> Element {
+pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>, timeframe: String) -> Element {
     // Offset of the window's first bar. `None` means "the most recent bars",
     // which is where a price chart should open and which cannot be expressed
     // as a number before the candle count is known.
@@ -37,76 +61,112 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>) -> Element 
     let total = candles.len();
     if total < 2 {
         return rsx! {
-            div { class: "chart chart--empty",
-                div { class: "empty__icon", "📉" }
-                p { class: "muted", "No candles for this pair yet." }
+            div { class: "card card--chart",
+                div { class: "empty",
+                    span { class: "empty__icon", Icon { icon: Ic::Candles, size: 24 } }
+                    div { class: "empty__title", "No candles for this pair yet." }
+                }
             }
         };
     }
 
     let window = WINDOW.min(total);
     let max_offset = total - window;
-    // A subscribing read: panning has to re-render. `peek` here would set the
-    // signal on click and never redraw, leaving the buttons visibly dead.
-    // Clamped on every render, so switching to a pair with fewer bars cannot
-    // leave the window scrolled past the end.
+    // A subscribing read: panning has to re-render. Clamped on every render,
+    // so switching to a pair with fewer bars cannot leave the window scrolled
+    // past the end.
     let start = offset().unwrap_or(max_offset).min(max_offset);
     let visible = &candles[start..start + window];
+    let at_start = start == 0;
+    let at_end = start >= max_offset;
 
     let (from_time, to_time) = (visible[0].time, visible[window - 1].time);
-    let lo = visible.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
-    let hi = visible
+    let last_close = visible[window - 1].close;
+    let lo = visible.iter().map(|c| c.close).fold(f64::INFINITY, f64::min);
+    let hi = visible.iter().map(|c| c.close).fold(f64::NEG_INFINITY, f64::max);
+
+    let in_window = |t: i64| t >= from_time && t <= to_time;
+    // Only trades with an end in the window; an exit with no visible entry is
+    // still drawn, with its link running off the edge.
+    let drawn: Vec<&TradeOverlay> = overlays
         .iter()
-        .map(|c| c.high)
-        .fold(f64::NEG_INFINITY, f64::max);
-    // Markers can sit outside the visible price range; include them so an
-    // entry never ends up drawn off the top of the chart.
-    let (lo, hi) = overlays
-        .iter()
-        .filter(|o| o.entry_time >= from_time && o.entry_time <= to_time)
-        .fold((lo, hi), |(lo, hi), o| {
-            (lo.min(o.entry_price), hi.max(o.entry_price))
-        });
-    let pad = ((hi - lo) * 0.06).max(f64::EPSILON);
+        .filter(|o| in_window(o.entry_time) || o.exit_time.is_some_and(in_window) || (o.is_open && at_end && o.entry_time < from_time))
+        .collect();
+    // Markers can sit outside the close range; include them so an entry is
+    // never drawn off the top of the chart.
+    let (lo, hi) = drawn.iter().fold((lo, hi), |(lo, hi), o| {
+        let mut r = (lo, hi);
+        if in_window(o.entry_time) {
+            r = (r.0.min(o.entry_price), r.1.max(o.entry_price));
+        }
+        if let (Some(t), Some(p)) = (o.exit_time, o.exit_price) {
+            if in_window(t) {
+                r = (r.0.min(p), r.1.max(p));
+            }
+        }
+        r
+    });
+    let pad = ((hi - lo) * 0.04).max(f64::EPSILON);
     let (lo, hi) = (lo - pad, hi + pad);
     let range = (hi - lo).max(f64::EPSILON);
 
     let span = (to_time - from_time).max(1) as f64;
-    let x_at_time = move |t: i64| PAD_L + PLOT_W * ((t - from_time) as f64 / span);
+    let x_at = move |t: i64| W * ((t - from_time) as f64 / span);
     let y_at = move |p: f64| PAD_T + PLOT_H * (1.0 - (p - lo) / range);
+    let left = |x: f64| x / W * 100.0;
+    let top = |y: f64| y / H * 100.0;
 
     let mut line = String::with_capacity(window * 14);
     for (i, candle) in visible.iter().enumerate() {
-        let (x, y) = (x_at_time(candle.time), y_at(candle.close));
+        let (x, y) = (x_at(candle.time), y_at(candle.close));
         line.push_str(&format!("{}{x:.1},{y:.1}", if i == 0 { "M" } else { "L" }));
     }
+    let area = format!("{line}V{H}H0Z");
 
-    let ticks: Vec<(f64, String)> = (0..=3)
-        .map(|i| {
-            let price = lo + range * (i as f64 / 3.0);
-            (y_at(price), format::price(price))
-        })
-        .collect();
+    let (ticks, decimals) = nice_ticks(lo, hi);
 
-    // Only trades whose entry falls in the window; an exit-only marker with no
-    // visible entry reads as a stray dot.
-    let drawn: Vec<&TradeOverlay> = overlays
+    // Geometry for each drawn trade: entry point, end point (exit or "now"),
+    // and how to mark it.
+    struct Mark {
+        id: i64,
+        entry: Option<(f64, f64)>,
+        short: bool,
+        end: Option<(f64, f64)>,
+        /// "profit", "loss", "flat" for an exit; "open" for a live trade.
+        kind: &'static str,
+        link: (f64, f64, f64, f64),
+    }
+    let marks: Vec<Mark> = drawn
         .iter()
-        .filter(|o| {
-            (o.entry_time >= from_time && o.entry_time <= to_time)
-                || o.exit_time.is_some_and(|t| t >= from_time && t <= to_time)
+        .map(|o| {
+            let entry_pt = (x_at(o.entry_time), y_at(o.entry_price));
+            let (end, kind) = match (o.exit_time, o.exit_price) {
+                (Some(t), Some(p)) => (Some((x_at(t), y_at(p))), Tone::of(o.profit_ratio).class()),
+                _ if o.is_open && at_end => (Some((W, y_at(last_close))), "open"),
+                _ => (None, "open"),
+            };
+            let link = match end {
+                Some(e) => (entry_pt.0, entry_pt.1, e.0, e.1),
+                None => (entry_pt.0, entry_pt.1, entry_pt.0, entry_pt.1),
+            };
+            Mark {
+                id: o.trade_id,
+                entry: in_window(o.entry_time).then_some(entry_pt),
+                short: o.is_short,
+                end: end.filter(|(x, _)| *x >= 0.0 && *x <= W),
+                kind,
+                link,
+            }
         })
         .collect();
-
-    let at_start = start == 0;
-    let at_end = start >= max_offset;
+    let has_short = drawn.iter().any(|o| o.is_short);
+    let has_long = drawn.iter().any(|o| !o.is_short);
+    let has_open = marks.iter().any(|m| m.kind == "open" && m.end.is_some());
+    let trades_in_view = drawn.len();
 
     let begin_drag = move |event: PointerEvent| {
         let x = event.data.element_coordinates().x;
-        drag_from.set(Some((
-            x,
-            offset.peek().unwrap_or(max_offset).min(max_offset),
-        )));
+        drag_from.set(Some((x, offset.peek().unwrap_or(max_offset).min(max_offset))));
     };
     let on_drag = move |event: PointerEvent| {
         let Some((from_x, from_offset)) = *drag_from.peek() else {
@@ -116,9 +176,9 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>) -> Element 
         if width <= 0.0 {
             return;
         }
-        // A drag of one plot-width moves the window by one full page.
+        // A drag of the full width moves the window by one full page.
         let dx = event.data.element_coordinates().x - from_x;
-        let bars = (dx / width * W / PLOT_W * window as f64).round() as i64;
+        let bars = (dx / width * window as f64).round() as i64;
         // Dragging right reveals older bars, as on every trading chart.
         let next = (from_offset as i64 - bars).clamp(0, max_offset as i64);
         offset.set(Some(next as usize));
@@ -126,11 +186,14 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>) -> Element 
     let end_drag = move |_| drag_from.set(None);
 
     rsx! {
-        div { class: "chart chart--price",
-            svg {
-                class: "chart__svg chart__svg--price",
-                view_box: "0 0 {W} {H}",
-                preserve_aspect_ratio: "none",
+        div { class: "card card--chart",
+            div { class: "chart-head",
+                span { class: "chart-head__range", "{format::date_range(from_time, to_time)}" }
+                span { class: "chart-head__tf", "{timeframe}" }
+            }
+
+            div {
+                class: "plot",
                 onmounted: move |event| async move {
                     if let Ok(rect) = event.get_client_rect().await {
                         rendered_width.set(rect.width());
@@ -141,134 +204,110 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>) -> Element 
                 onpointerup: end_drag,
                 onpointerleave: end_drag,
 
-                for (y, label) in ticks.iter() {
-                    g { key: "{label}",
+                svg {
+                    class: "plot__svg",
+                    view_box: "0 0 {W} {H}",
+                    preserve_aspect_ratio: "none",
+                    role: "img",
+                    "aria-label": "Price, {format::date_range(from_time, to_time)}, with {trades_in_view} trades",
+                    for value in ticks.iter() {
                         line {
-                            class: "chart__grid",
-                            x1: "{PAD_L}", y1: "{y}", x2: "{W - PAD_R}", y2: "{y}",
+                            key: "{value}",
+                            class: "plot__grid",
+                            x1: "0", y1: "{y_at(*value)}", x2: "{W}", y2: "{y_at(*value)}",
+                            vector_effect: "non-scaling-stroke",
                         }
-                        text {
-                            class: "chart__tick",
-                            x: "{W - PAD_R + 8.0}", y: "{y + 5.0}",
-                            "{label}"
+                    }
+                    path { class: "plot__area", d: "{area}" }
+                    path { class: "plot__line", d: "{line}", vector_effect: "non-scaling-stroke" }
+                    for m in marks.iter() {
+                        if m.end.is_some() || m.link.0 != m.link.2 {
+                            line {
+                                key: "{m.id}",
+                                class: "plot__link plot__link--{m.kind}",
+                                x1: "{m.link.0}", y1: "{m.link.1}", x2: "{m.link.2}", y2: "{m.link.3}",
+                                vector_effect: "non-scaling-stroke",
+                            }
                         }
                     }
                 }
 
-                path {
-                    class: "chart__line chart__line--price",
-                    d: "{line}",
-                    vector_effect: "non-scaling-stroke",
-                }
-
-                for overlay in drawn.iter() {
-                    TradeMarks {
-                        key: "{overlay.trade_id}",
-                        overlay: (*overlay).clone(),
-                        entry_x: x_at_time(overlay.entry_time),
-                        entry_y: y_at(overlay.entry_price),
-                        exit: overlay.exit_time.zip(overlay.exit_price)
-                            .map(|(t, p)| (x_at_time(t), y_at(p))),
+                for value in ticks.iter() {
+                    span {
+                        key: "t{value}",
+                        class: "plot__tick",
+                        style: "top:{top(y_at(*value))}%",
+                        "{format::number(*value, decimals)}"
                     }
                 }
-
-                text { class: "chart__axis", x: "{PAD_L}", y: "{H - 8.0}", "{format::datetime(from_time)}" }
-                text {
-                    class: "chart__axis",
-                    x: "{W - PAD_R}", y: "{H - 8.0}",
-                    text_anchor: "end",
-                    "{format::datetime(to_time)}"
-                }
-            }
-
-            div { class: "chart__pan",
-                button {
-                    class: "chart__pan-btn",
-                    disabled: at_start,
-                    onclick: move |_| offset.set(Some(start.saturating_sub(window / 2))),
-                    "← older"
-                }
-                span { class: "muted", "{start + 1}–{start + window} of {total}" }
-                button {
-                    class: "chart__pan-btn",
-                    disabled: at_end,
-                    onclick: move |_| offset.set(Some((start + window / 2).min(max_offset))),
-                    "newer →"
+                for m in marks.iter() {
+                    if let Some((x, y)) = m.entry {
+                        span {
+                            key: "e{m.id}",
+                            class: if m.short { "marker marker--short" } else { "marker marker--long" },
+                            style: "left:{left(x)}%;top:{top(y)}%",
+                        }
+                    }
+                    if let Some((x, y)) = m.end {
+                        span {
+                            key: "x{m.id}",
+                            class: "dotmark dotmark--{m.kind}",
+                            style: "left:{left(x)}%;top:{top(y)}%",
+                        }
+                    }
                 }
             }
 
             // Identity is never colour alone: each mark is named here, and the
             // shapes differ as well as the hues.
             div { class: "legend",
-                LegendItem { mark: "line", tone: "price", label: "Close price" }
-                LegendItem { mark: "up", tone: "flat", label: "Long entry" }
-                LegendItem { mark: "down", tone: "flat", label: "Short entry" }
-                LegendItem { mark: "dot", tone: "profit", label: "Exit in profit" }
-                LegendItem { mark: "dot", tone: "loss", label: "Exit at a loss" }
+                if has_short || !has_long {
+                    span { class: "legend__item", span { class: "legend__tri legend__tri--short" } "Short entry" }
+                }
+                if has_long {
+                    span { class: "legend__item", span { class: "legend__tri legend__tri--long" } "Long entry" }
+                }
+                span { class: "legend__item", span { class: "legend__dot legend__dot--profit" } "Profit exit" }
+                span { class: "legend__item", span { class: "legend__dot legend__dot--loss" } "Loss exit" }
+                if has_open {
+                    span { class: "legend__item", span { class: "legend__dot legend__dot--open" } "Open now" }
+                }
+            }
+        }
+
+        div { class: "pager",
+            button {
+                class: "pager__btn",
+                disabled: at_start,
+                onclick: move |_| offset.set(Some(start.saturating_sub(window / 2))),
+                Icon { icon: Ic::ChevronLeft, size: 16, stroke: 2.0 }
+                "Earlier"
+            }
+            span { class: "pager__info",
+                if trades_in_view == 1 { "1 trade in view" } else { "{trades_in_view} trades in view" }
+            }
+            button {
+                class: "pager__btn",
+                disabled: at_end,
+                onclick: move |_| offset.set(Some((start + window / 2).min(max_offset))),
+                "Later"
+                Icon { icon: Ic::ChevronRight, size: 16, stroke: 2.0 }
             }
         }
     }
 }
 
-/// Entry marker, exit marker, and the line joining them.
-#[component]
-fn TradeMarks(
-    overlay: TradeOverlay,
-    entry_x: f64,
-    entry_y: f64,
-    exit: Option<(f64, f64)>,
-) -> Element {
-    let tone = Tone::of(overlay.profit_ratio);
-    // A short's entry points down, as the legacy chart drew it.
-    let triangle = if overlay.is_short {
-        format!(
-            "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-            entry_x,
-            entry_y + 11.0,
-            entry_x - 8.0,
-            entry_y - 4.0,
-            entry_x + 8.0,
-            entry_y - 4.0
-        )
-    } else {
-        format!(
-            "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-            entry_x,
-            entry_y - 11.0,
-            entry_x - 8.0,
-            entry_y + 4.0,
-            entry_x + 8.0,
-            entry_y + 4.0
-        )
-    };
+#[cfg(test)]
+mod tests {
+    use super::nice_ticks;
 
-    rsx! {
-        g { class: "mark",
-            if let Some((exit_x, exit_y)) = exit {
-                line {
-                    class: "mark__link mark__link--{tone.class()}",
-                    x1: "{entry_x}", y1: "{entry_y}", x2: "{exit_x}", y2: "{exit_y}",
-                    vector_effect: "non-scaling-stroke",
-                }
-                circle {
-                    class: "mark__exit mark__exit--{tone.class()}",
-                    cx: "{exit_x}", cy: "{exit_y}", r: "5.5",
-                }
-            }
-            polygon {
-                class: if overlay.is_open { "mark__entry mark__entry--open" } else { "mark__entry" },
-                points: "{triangle}",
-            }
-        }
-    }
-}
-
-#[component]
-fn LegendItem(mark: &'static str, tone: &'static str, label: &'static str) -> Element {
-    rsx! {
-        span { class: "legend__item",
-            span { class: "legend__mark legend__mark--{mark} legend__mark--{tone}" }
-            span { "{label}" }
-        }
+    #[test]
+    fn ticks_land_on_round_values() {
+        let (ticks, decimals) = nice_ticks(1440.0, 1815.0);
+        assert_eq!(ticks, vec![1500.0, 1600.0, 1700.0, 1800.0]);
+        assert_eq!(decimals, 0);
+        let (ticks, decimals) = nice_ticks(0.0712, 0.0991);
+        assert_eq!(decimals, 2);
+        assert_eq!(ticks.len(), 2);
     }
 }

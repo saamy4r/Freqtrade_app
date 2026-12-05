@@ -5,9 +5,9 @@ use dioxus::prelude::*;
 use ft_types::freqtrade::{LogEntry, LogSeverity};
 
 use crate::api;
-use crate::components::{ErrorView, OfflineBanner};
+use crate::components::{ErrorView, Ic, Icon, Loading, OfflineBanner};
 use crate::format;
-use crate::screens::loader::synced_label;
+use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
 
 /// Id used to scroll the viewport to the newest line.
@@ -43,6 +43,7 @@ pub fn Logs() -> Element {
         force.set(true);
         data.restart();
     };
+    use_pull_refresh(refresh);
 
     // Newest output is what matters, and it is at the bottom.
     let jump_to_latest = move || {
@@ -53,9 +54,9 @@ pub fn Logs() -> Element {
     };
 
     rsx! {
-        div { class: "content",
+        div { class: "screen",
             match &*data.read_unchecked() {
-                None | Some(None) => rsx! { div { class: "empty", span { class: "spinner" } } },
+                None | Some(None) => rsx! { Loading {} },
                 Some(Some(Err(e))) => rsx! {
                     ErrorView {
                         kind: e.kind,
@@ -72,21 +73,19 @@ pub fn Logs() -> Element {
                             OfflineBanner { last_synced: synced_label(envelope.last_synced) }
                         }
 
-                        div { class: "term",
-                            div { class: "term__bar",
-                                span { class: "term__dot" }
-                                span { class: "term__count", "{count} lines" }
-                                button {
-                                    class: "term__btn",
-                                    onclick: move |_| refresh(),
-                                    "Refresh"
-                                }
-                                button {
-                                    class: "term__btn",
-                                    onclick: move |_| jump_to_latest(),
-                                    "↓ Latest"
-                                }
+                        div { class: "section__head",
+                            h1 { class: "section__title",
+                                "Logs"
+                                span { class: "count", "{count}" }
                             }
+                            button {
+                                class: "text-btn",
+                                onclick: move |_| jump_to_latest(),
+                                Icon { icon: Ic::ArrowDown, size: 14, stroke: 2.0 }
+                                "Latest"
+                            }
+                        }
+                        div { class: "term",
 
                             div {
                                 class: "term__view",

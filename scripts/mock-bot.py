@@ -86,7 +86,10 @@ def route(path, query):
         page = TRADES[offset:offset + limit]
         return {"trades": page, "trades_count": len(page), "offset": offset, "total_trades": N}
     if path.endswith("/profit"):
+        # Like Freqtrade, "all" includes the open trades' unrealised P/L.
+        unrealised = sum(t["profit_abs"] for t in open_trades())
         return {"profit_closed_coin": TOTAL, "profit_closed_percent_mean": round(TOTAL / N, 3),
+                "profit_all_coin": round(TOTAL + unrealised, 4),
                 "closed_trade_count": N, "trade_count": N + 1,
                 "best_pair": "SOL/USDT:USDT", "best_pair_profit_ratio": 0.051,
                 "winning_trades": WINS, "losing_trades": N - WINS,

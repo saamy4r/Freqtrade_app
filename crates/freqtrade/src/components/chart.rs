@@ -1,4 +1,4 @@
-//! Cumulative profit chart.
+//! Cumulative profit chart, drawn inside the Stats hero.
 //!
 //! Inline SVG, no charting library. The server already computed the series
 //! (`ft_server::compute::cumulative_series`), so this only has to turn numbers
@@ -8,6 +8,10 @@
 //! cumulative profit changes discretely the moment a trade closes and is flat
 //! in between. Interpolating would draw profit accruing at times when nothing
 //! happened.
+//!
+//! The SVG stretches to its box (`preserveAspectRatio="none"`), so anything
+//! that must stay round — the dots, the labels — is HTML positioned by
+//! percentage over it rather than drawn inside it.
 
 use dioxus::prelude::*;
 
@@ -17,17 +21,23 @@ use crate::format::{self, Tone};
 
 // Geometry in viewBox units; CSS scales the whole thing.
 const W: f64 = 1000.0;
-const H: f64 = 320.0;
-const PAD_L: f64 = 68.0;
-const PAD_R: f64 = 14.0;
-const PAD_T: f64 = 16.0;
-const PAD_B: f64 = 26.0;
-
-const PLOT_W: f64 = W - PAD_L - PAD_R;
+const H: f64 = 300.0;
+const PAD_T: f64 = 14.0;
+const PAD_B: f64 = 6.0;
 const PLOT_H: f64 = H - PAD_T - PAD_B;
+/// Share of the width given to the segment from the last closed trade to now.
+const LIVE_SHARE: f64 = 0.14;
 
 #[component]
-pub fn ProfitChart(series: CumulativeSeries) -> Element {
+pub fn ProfitChart(
+    series: CumulativeSeries,
+    /// Where the curve would be now if the open trades closed at the current
+    /// price: realised profit plus unrealised P/L, in the series' own unit.
+    /// Drawn as a dashed segment from the last closed trade. `None` when
+    /// nothing is open.
+    #[props(default)]
+    live: Option<f64>,
+) -> Element {
     // Width of the rendered element, needed to map a pointer position back to
     // a data index. The SVG scales, so CSS pixels and viewBox units differ.
     let mut rendered_width = use_signal(|| 0.0_f64);
@@ -36,204 +46,175 @@ pub fn ProfitChart(series: CumulativeSeries) -> Element {
     let points = series.points.clone();
     if points.len() < 2 {
         return rsx! {
-            div { class: "chart chart--empty",
-                div { class: "empty__icon", "📈" }
-                p { class: "muted", "Not enough closed trades to plot yet." }
-            }
+            div { class: "spark spark--empty", "Not enough closed trades to plot yet." }
         };
     }
 
     let values: Vec<f64> = points.iter().map(|p| p.cumulative).collect();
     let last = *values.last().unwrap_or(&0.0);
-    let tone = Tone::of(last);
-
-    // Include zero in the range so the baseline is always meaningful, and pad
-    // slightly so the line never sits exactly on the frame.
     let data_min = values.iter().cloned().fold(f64::INFINITY, f64::min);
     let data_max = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     // Zero is always in range, so the curve is read against break-even rather
-    // than against whatever its own worst point happened to be.
-    let (raw_min, raw_max) = (data_min.min(0.0), data_max.max(0.0));
-    let span = (raw_max - raw_min).max(f64::EPSILON);
-    let pad = span * 0.08;
-
-    // Pad outward only where the data actually goes. Padding past zero on a
-    // series that never lost money draws an axis tick in negative territory
-    // and implies drawdowns that never happened.
-    let min = if data_min < 0.0 {
-        raw_min - pad
-    } else {
-        raw_min
-    };
-    let max = if data_max > 0.0 {
-        raw_max + pad
-    } else {
-        raw_max
-    };
+    // than against whatever its own worst point happened to be. The live point
+    // is in range too, so the dashed segment never runs off the card.
+    let live_value = live.unwrap_or(last);
+    let (min, max) = (data_min.min(0.0).min(live_value), data_max.max(0.0).max(live_value));
     let range = (max - min).max(f64::EPSILON);
 
-    let x_at = |i: usize| PAD_L + PLOT_W * (i as f64) / ((points.len() - 1) as f64);
-    let y_at = |v: f64| PAD_T + PLOT_H * (1.0 - (v - min) / range);
+    let n = points.len();
+    // With a live point, the closed trades end short of the right edge and the
+    // last stretch belongs to the dashed segment. A fixed share rather than one
+    // more step: with hundreds of trades a single step is a pixel wide, and
+    // the segment would be a vertical tick nobody notices.
+    let closed_w = if live.is_some() { W * (1.0 - LIVE_SHARE) } else { W };
+    let x_at = move |i: usize| {
+        if i >= n {
+            W
+        } else {
+            closed_w * (i as f64) / ((n - 1) as f64)
+        }
+    };
+    let y_at = move |v: f64| PAD_T + PLOT_H * (1.0 - (v - min) / range);
 
     // Step-after: hold the previous value until the next trade closes.
-    let mut line = String::with_capacity(points.len() * 18);
+    let mut line = String::with_capacity(n * 18);
     for (i, value) in values.iter().enumerate() {
         let (x, y) = (x_at(i), y_at(*value));
         if i == 0 {
             line.push_str(&format!("M{x:.1},{y:.1}"));
         } else {
-            let prev_y = y_at(values[i - 1]);
-            line.push_str(&format!("L{x:.1},{prev_y:.1}L{x:.1},{y:.1}"));
+            line.push_str(&format!("H{x:.1}V{y:.1}"));
         }
     }
-    let baseline_y = y_at(0.0);
-    let area = format!(
-        "{line}L{:.1},{baseline_y:.1}L{:.1},{baseline_y:.1}Z",
-        x_at(points.len() - 1),
-        PAD_L
-    );
+    let area = format!("{line}V{H}H0Z");
+    let zero_y = y_at(0.0);
 
-    // Four gridlines, labelled. Recessive: the data is the subject.
-    let ticks: Vec<(f64, String)> = (0..=3)
-        .map(|i| {
-            let value = min + range * (i as f64 / 3.0);
-            (y_at(value), tick_label(value, &series))
-        })
-        .collect();
+    // From the last closed trade to "now": a straight dashed line, because
+    // unlike the steps it is not a record of what happened, only where the
+    // open trades stand.
+    let (last_x, last_y) = (x_at(n - 1), y_at(last));
+    let live_geometry = live.map(|v| {
+        let (x, y) = (x_at(n), y_at(v));
+        let path = format!("M{last_x:.1},{last_y:.1}L{x:.1},{y:.1}");
+        let area = format!("{path}V{H}H{last_x:.1}Z");
+        (x, y, path, area)
+    });
+    let unrealised = live.map(|v| v - last);
+    let live_tone = Tone::of(unrealised.unwrap_or(0.0)).class();
 
-    let first_label = format::datetime(points[0].time);
-    let last_label = format::datetime(points[points.len() - 1].time);
+    let pct = |y: f64| y / H * 100.0;
+    let left = |x: f64| x / W * 100.0;
 
     let hovered = hover();
-    let hover_point = hovered.and_then(|i| points.get(i).copied());
 
-    let point_count = points.len();
     let track = move |event: PointerEvent| {
         let width = *rendered_width.peek();
         if width <= 0.0 {
             return;
         }
-        // Element coordinates are CSS pixels; convert to a data index via the
-        // plot's share of the viewBox.
-        let x_css = event.data.element_coordinates().x;
-        let x_view = x_css / width * W;
-        let fraction = ((x_view - PAD_L) / PLOT_W).clamp(0.0, 1.0);
-        let index = (fraction * (point_count - 1) as f64).round() as usize;
-        hover.set(Some(index.min(point_count - 1)));
+        let x = (event.data.element_coordinates().x / width).clamp(0.0, 1.0) * W;
+        // Past the midpoint of the live stretch, the pointer is on "now".
+        let index = if live.is_some() && x > closed_w + (W - closed_w) / 2.0 {
+            n
+        } else {
+            ((x / closed_w).min(1.0) * (n - 1) as f64).round() as usize
+        };
+        hover.set(Some(index));
     };
 
+    let label = |v: f64| match series.unit {
+        SeriesUnit::Percent => format::percent(v / 100.0),
+        SeriesUnit::Currency => format::signed(v, 2),
+    };
+
+    // What the pointer is over: a closed-trade step, or the live point.
+    let hover_info = hovered.and_then(|i| {
+        if i < n {
+            let p = points[i];
+            Some((x_at(i), y_at(p.cumulative), label(p.cumulative), format::datetime(p.time)))
+        } else {
+            live.map(|v| (x_at(n), y_at(v), label(v), "Now, incl. open trades".to_owned()))
+        }
+    });
+
     rsx! {
-        div { class: "chart",
+        div { class: "spark",
             svg {
-                class: "chart__svg",
+                class: "spark__svg",
                 view_box: "0 0 {W} {H}",
                 preserve_aspect_ratio: "none",
+                role: "img",
+                "aria-label": "Cumulative profit: low {label(data_min)}, high {label(data_max)}, now {label(live_value)}",
                 onmounted: move |event| async move {
                     if let Ok(rect) = event.get_client_rect().await {
                         rendered_width.set(rect.width());
                     }
                 },
                 onpointermove: track,
+                onpointerdown: track,
                 onpointerleave: move |_| hover.set(None),
 
-                defs {
-                    linearGradient { id: "chart-fill", x1: "0", y1: "0", x2: "0", y2: "1",
-                        stop { offset: "0%", class: "chart__stop chart__stop--{tone.class()}" }
-                        stop { offset: "100%", class: "chart__stop chart__stop--fade" }
-                    }
-                }
-
-                // Grid first, so the data draws over it.
-                for (y, label) in ticks.iter() {
-                    g { key: "{label}",
-                        line {
-                            class: "chart__grid",
-                            x1: "{PAD_L}", y1: "{y}", x2: "{W - PAD_R}", y2: "{y}",
-                        }
-                        text {
-                            class: "chart__tick",
-                            x: "{PAD_L - 10.0}", y: "{y + 4.0}",
-                            text_anchor: "end",
-                            "{label}"
-                        }
-                    }
-                }
-
-                // Zero is the line that decides profit from loss, so it is
-                // drawn distinctly from the ordinary grid.
-                if data_min < 0.0 && data_max > 0.0 {
-                    line {
-                        class: "chart__zero",
-                        x1: "{PAD_L}", y1: "{baseline_y}", x2: "{W - PAD_R}", y2: "{baseline_y}",
-                    }
-                }
-
-                path { class: "chart__area", d: "{area}" }
-                path {
-                    class: "chart__line chart__line--{tone.class()}",
-                    d: "{line}",
+                line {
+                    class: if min < 0.0 && max > 0.0 { "spark__zero" } else { "spark__zero spark__zero--floor" },
+                    x1: "0", y1: "{zero_y}", x2: "{W}", y2: "{zero_y}",
                     vector_effect: "non-scaling-stroke",
                 }
-
-                if let (Some(index), Some(point)) = (hovered, hover_point) {
-                    g {
-                        line {
-                            class: "chart__crosshair",
-                            x1: "{x_at(index)}", y1: "{PAD_T}",
-                            x2: "{x_at(index)}", y2: "{PAD_T + PLOT_H}",
-                            vector_effect: "non-scaling-stroke",
-                        }
-                        circle {
-                            class: "chart__dot chart__dot--{tone.class()}",
-                            cx: "{x_at(index)}", cy: "{y_at(point.cumulative)}", r: "6",
-                        }
+                path { class: "spark__area", d: "{area}" }
+                if let Some((_, _, path, area)) = &live_geometry {
+                    path { class: "spark__live-area spark__live-area--{live_tone}", d: "{area}" }
+                    path {
+                        class: "spark__live spark__live--{live_tone}",
+                        d: "{path}",
+                        vector_effect: "non-scaling-stroke",
                     }
                 }
+                path { class: "spark__line", d: "{line}", vector_effect: "non-scaling-stroke" }
 
-                text { class: "chart__axis", x: "{PAD_L}", y: "{H - 6.0}", "{first_label}" }
-                text {
-                    class: "chart__axis",
-                    x: "{W - PAD_R}", y: "{H - 6.0}",
-                    text_anchor: "end",
-                    "{last_label}"
+                if let Some((x, ..)) = &hover_info {
+                    line {
+                        class: "spark__cross",
+                        x1: "{x}", y1: "0", x2: "{x}", y2: "{H}",
+                        vector_effect: "non-scaling-stroke",
+                    }
                 }
             }
 
-            if let Some(point) = hover_point {
+            // Only when the curve actually crosses zero: on a series that never
+            // lost money the zero line is the floor, and its label would sit on
+            // top of the start of the curve.
+            if min < 0.0 && max > 0.0 {
+                span { class: "spark__zero-label", style: "top:{pct(zero_y)}%", "0" }
+            }
+
+            // The last closed trade keeps its dot; the live point gets a ring.
+            if hover_info.is_none() {
+                span { class: "spark__dot", style: "left:{left(last_x)}%;top:{pct(last_y)}%" }
+            }
+            if let Some((x, y, ..)) = &live_geometry {
+                span { class: "spark__ring spark__ring--{live_tone}", style: "left:{left(*x)}%;top:{pct(*y)}%" }
+            }
+
+            if let Some((x, y, value, when)) = hover_info {
+                span { class: "spark__dot", style: "left:{left(x)}%;top:{pct(y)}%" }
                 div {
-                    class: "chart__tip",
-                    // Anchored by percentage so it tracks the scaled SVG.
-                    style: "left: {(x_at(hovered.unwrap_or(0)) / W * 100.0):.2}%",
-                    div { class: "chart__tip-value chart__tip-value--{tone.class()}",
-                        "{label_for(point.cumulative, &series)}"
-                    }
-                    div { class: "chart__tip-time", "{format::datetime(point.time)}" }
+                    class: "spark__tip",
+                    // Anchored by the edge nearer the point, so the tip never
+                    // hangs off the card at either end.
+                    style: if left(x) > 50.0 { "right:{(100.0 - left(x)).max(0.0)}%;transform:translate(14px, -100%)" } else { "left:{left(x)}%;transform:translate(-14px, -100%)" },
+                    div { class: "spark__tip-value", "{value}" }
+                    div { class: "spark__tip-time", "{when}" }
                 }
             }
         }
-    }
-}
-
-/// A compact axis label: the number without its unit.
-///
-/// Repeating "USDT" on every gridline is noise, and at four gridlines it was
-/// wide enough to overflow the card. The unit is already stated by the hero
-/// figure above the chart and by the tooltip.
-fn tick_label(value: f64, series: &CumulativeSeries) -> String {
-    match series.unit {
-        SeriesUnit::Percent => format::percent(value / 100.0),
-        SeriesUnit::Currency => format::signed_money(value, ""),
-    }
-}
-
-/// Formats a series value in its own unit.
-///
-/// The unit is explicit in the payload because Freqtrade only knows
-/// `starting_capital` on some configurations; without it a percentage would be
-/// meaningless and the server falls back to the stake currency.
-fn label_for(value: f64, series: &CumulativeSeries) -> String {
-    match series.unit {
-        SeriesUnit::Percent => format::percent(value / 100.0),
-        SeriesUnit::Currency => format::signed_money(value, &series.currency),
+        div { class: "hero__legend",
+            span { "High {label(data_max)}" }
+            if let Some(open) = unrealised {
+                span { class: "hero__legend-live on-{live_tone}",
+                    span { class: "hero__legend-dash" }
+                    "Open {label(open)}"
+                }
+            }
+            span { "Low {label(data_min)}" }
+        }
     }
 }

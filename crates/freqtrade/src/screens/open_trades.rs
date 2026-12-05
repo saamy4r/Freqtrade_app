@@ -7,10 +7,49 @@ use ft_types::api::Overview;
 use ft_types::freqtrade::Trade;
 
 use crate::api;
-use crate::components::{ErrorView, OfflineBanner, StatTile, TradeCard};
+use crate::components::{
+    opened_millis, EmptyState, ErrorView, Hero, HeroFigure, Ic, Icon, Loading, OfflineBanner,
+    OpenTradeRow,
+};
 use crate::format::{self, Tone};
-use crate::screens::loader::synced_label;
+use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
+
+/// How the open trades are ordered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    TopProfit,
+    Newest,
+    Pair,
+}
+
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::TopProfit, Sort::Newest, Sort::Pair];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::TopProfit => "Top profit",
+            Self::Newest => "Newest",
+            Self::Pair => "Pair",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::TopProfit => "profit",
+            Self::Newest => "newest",
+            Self::Pair => "pair",
+        }
+    }
+
+    fn apply(self, trades: &mut [Trade]) {
+        match self {
+            Self::TopProfit => trades.sort_by(|a, b| b.profit_ratio.total_cmp(&a.profit_ratio)),
+            Self::Newest => trades.sort_by_key(|t| std::cmp::Reverse(opened_millis(t))),
+            Self::Pair => trades.sort_by(|a, b| a.pair.cmp(&b.pair)),
+        }
+    }
+}
 
 #[component]
 pub fn OpenTrades() -> Element {
@@ -49,11 +88,15 @@ pub fn OpenTrades() -> Element {
         force.set(true);
         data.restart();
     };
+    use_pull_refresh(refresh);
 
+    let mut sort = use_signal(|| Sort::TopProfit);
+    // One row open at a time, by trade id.
+    let mut expanded = use_signal(|| None::<i64>);
     let mut exiting = use_signal(|| None::<Trade>);
     let mut adding = use_signal(|| None::<Trade>);
     // Cancelling a pending order needs no confirmation: it only withdraws an
-    // order that has not filled. The id marks which card shows a spinner.
+    // order that has not filled. The id marks which row shows a spinner.
     let mut cancelling = use_signal(|| None::<i64>);
     let mut action_error = use_signal(|| None::<String>);
     let cancel_order = move |t: Trade| {
@@ -78,9 +121,9 @@ pub fn OpenTrades() -> Element {
     };
 
     rsx! {
-        div { class: "content",
+        div { class: "screen",
             match &*data.read_unchecked() {
-                None | Some(None) => rsx! { div { class: "empty", span { class: "spinner" } } },
+                None | Some(None) => rsx! { Loading {} },
                 Some(Some(Err(e))) => rsx! {
                     ErrorView {
                         kind: e.kind,
@@ -93,74 +136,123 @@ pub fn OpenTrades() -> Element {
                     let stale = envelope.stale;
                     let currency = o.stake_currency.clone();
                     let pl_tone = Tone::of(o.open_pl);
-                    let trades = o.open_trades.clone();
+                    let mut trades = o.open_trades.clone();
+                    sort().apply(&mut trades);
+                    let count = trades.len();
+                    // Free and staked, as shares of the bar. Both zero would
+                    // collapse the bar, so an empty account shows it all free.
+                    let (free, used) = (o.free.max(0.0), o.used.max(0.0));
+                    let free_flex = if free + used > 0.0 { free } else { 1.0 };
 
                     rsx! {
                         if stale {
                             OfflineBanner { last_synced: synced_label(envelope.last_synced) }
                         }
 
-                        div { class: "stat-row stat-row--hero",
-                            StatTile {
-                                label: "Portfolio value".to_string(),
-                                value: format::money(o.portfolio_value, &currency),
-                                tone: None,
+                        Hero {
+                            div { class: "hero__block",
+                                span { class: "hero__label", "Portfolio value" }
+                                HeroFigure { value: format::number(o.portfolio_value, 2), unit: currency.clone() }
+                                span { class: "hero__pill hero__pill--{pl_tone.class()}",
+                                    if o.open_pl < 0.0 {
+                                        Icon { icon: Ic::ArrowDownRight, size: 12, stroke: 3.0 }
+                                    } else {
+                                        Icon { icon: Ic::ArrowUpRight, size: 12, stroke: 3.0 }
+                                    }
+                                    "{format::signed_money(o.open_pl, &currency)} unrealised"
+                                }
                             }
-                        }
-                        div { class: "stat-row",
-                            StatTile {
-                                label: "Free".to_string(),
-                                value: format::money(o.free, &currency),
-                                tone: None,
-                            }
-                            StatTile {
-                                label: "Staked".to_string(),
-                                value: format::money(o.used, &currency),
-                                tone: None,
-                            }
-                            StatTile {
-                                label: "Open P/L".to_string(),
-                                value: format::signed_money(o.open_pl, &currency),
-                                tone: Some(pl_tone.class().to_string()),
+                            div { class: "hero__block hero__block--split",
+                                div {
+                                    class: "split",
+                                    role: "img",
+                                    "aria-label": "{format::number(o.free, 2)} free, {format::number(o.used, 2)} in trades",
+                                    span { class: "split__part split__part--free", style: "flex:{free_flex}" }
+                                    if used > 0.0 {
+                                        span { class: "split__part split__part--used", style: "flex:{used}" }
+                                    }
+                                }
+                                div { class: "split__legend",
+                                    span { class: "split__key",
+                                        span { class: "split__swatch split__swatch--free" }
+                                        "Free "
+                                        b { "{format::number(o.free, 2)}" }
+                                    }
+                                    span { class: "split__key",
+                                        span { class: "split__swatch split__swatch--used" }
+                                        "In trades "
+                                        b { "{format::number(o.used, 2)}" }
+                                    }
+                                }
                             }
                         }
 
-                        div { class: "section",
-                            span { class: "section__title", "Open trades ({trades.len()})" }
-                            button {
-                                class: "section__action",
-                                onclick: move |_| refresh(),
-                                "Refresh"
+                        section { class: "section",
+                            div { class: "section__head",
+                                h1 { class: "section__title",
+                                    "Open trades"
+                                    span { class: "count", "{count}" }
+                                }
+                                if count > 1 {
+                                    label { class: "sort",
+                                        span { class: "sr-only", "Sort by" }
+                                        select {
+                                            class: "sort__select",
+                                            value: sort().key(),
+                                            onchange: move |e| {
+                                                let v = e.value();
+                                                if let Some(s) = Sort::ALL.into_iter().find(|s| s.key() == v) {
+                                                    sort.set(s);
+                                                }
+                                            },
+                                            for s in Sort::ALL {
+                                                option { key: "{s.key()}", value: s.key(), selected: sort() == s, "{s.label()}" }
+                                            }
+                                        }
+                                        Icon { icon: Ic::ChevronDown, size: 14, stroke: 2.0 }
+                                    }
+                                }
                             }
-                        }
 
-                        if let Some(message) = action_error.read().clone() {
-                            div { class: "error", "{message}" }
-                        }
-
-                        if trades.is_empty() {
-                            div { class: "empty",
-                                div { class: "empty__icon", "💤" }
-                                div { class: "empty__title", "No open trades" }
-                                p { "The bot has nothing on the exchange right now." }
+                            if let Some(message) = action_error.read().clone() {
+                                div { class: "error", "{message}" }
                             }
-                        } else {
-                            for trade in trades {
-                                TradeCard {
-                                    key: "{trade.trade_id}",
-                                    trade: trade.clone(),
-                                    currency: currency.clone(),
-                                    // Exiting needs a reachable bot; offering
-                                    // the button while offline would only
-                                    // produce a failure.
-                                    on_exit: (!stale).then_some(EventHandler::new(move |t: Trade| {
-                                        exiting.set(Some(t));
-                                    })),
-                                    on_add: (!stale).then_some(EventHandler::new(move |t: Trade| {
-                                        adding.set(Some(t));
-                                    })),
-                                    on_cancel_order: (!stale).then_some(EventHandler::new(cancel_order)),
-                                    cancelling: *cancelling.read() == Some(trade.trade_id),
+
+                            if trades.is_empty() {
+                                div { class: "card",
+                                    EmptyState {
+                                        icon: Ic::Pause,
+                                        title: "No open trades".to_string(),
+                                        text: "The bot has nothing on the exchange right now.".to_string(),
+                                    }
+                                }
+                            } else {
+                                div { class: "card card--list",
+                                    for trade in trades {
+                                        OpenTradeRow {
+                                            key: "{trade.trade_id}",
+                                            trade: trade.clone(),
+                                            expanded: *expanded.read() == Some(trade.trade_id),
+                                            on_toggle: {
+                                                let id = trade.trade_id;
+                                                move |_| {
+                                                    let next = if *expanded.peek() == Some(id) { None } else { Some(id) };
+                                                    expanded.set(next);
+                                                }
+                                            },
+                                            // Acting on a trade needs a reachable
+                                            // bot; offering the buttons while
+                                            // offline would only produce a failure.
+                                            on_exit: (!stale).then_some(EventHandler::new(move |t: Trade| {
+                                                exiting.set(Some(t));
+                                            })),
+                                            on_add: (!stale).then_some(EventHandler::new(move |t: Trade| {
+                                                adding.set(Some(t));
+                                            })),
+                                            on_cancel_order: (!stale).then_some(EventHandler::new(cancel_order)),
+                                            cancelling: *cancelling.read() == Some(trade.trade_id),
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -254,7 +346,7 @@ fn ExitDialog(
     rsx! {
         div { class: "modal__scrim", onclick: move |_| if !busy() { on_cancel.call(()) },
             div { class: "modal", onclick: move |e| e.stop_propagation(),
-                h2 { class: "modal__title", "Exit {pair}?" }
+                h2 { class: "modal__title", "Close {format::base_symbol(&pair)} trade?" }
 
                 div { class: "choices",
                     for pct in EXIT_SIZES {
@@ -282,7 +374,7 @@ fn ExitDialog(
                     }
                     div { class: "exit-preview__row",
                         span { class: "muted", "Profit / loss" }
-                        span { class: "trade__pl trade__pl--{tone.class()}",
+                        span { class: "tone-{tone.class()}",
                             "{format::percent(profit_ratio)} · {format::signed_money(profit_abs, &currency)}"
                         }
                     }
@@ -300,23 +392,23 @@ fn ExitDialog(
                     div { class: "error", "{message}" }
                 }
 
-                div { class: "row",
+                div { class: "modal__actions",
                     button {
-                        class: "btn btn--ghost btn--row",
+                        class: "btn btn--outline btn--row",
                         disabled: busy(),
                         onclick: move |_| on_cancel.call(()),
                         "Cancel"
                     }
                     button {
-                        class: "btn btn--danger btn--row",
+                        class: "btn btn--row",
                         disabled: busy(),
                         onclick: confirm,
                         if busy() {
                             span { class: "spinner" } "Placing…"
                         } else if full {
-                            "Limit exit"
+                            "Close trade"
                         } else {
-                            "Exit {size}%"
+                            "Close {size}%"
                         }
                     }
                 }
@@ -413,7 +505,7 @@ fn AddDialog(
     rsx! {
         div { class: "modal__scrim", onclick: move |_| if !busy() { on_cancel.call(()) },
             div { class: "modal", onclick: move |e| e.stop_propagation(),
-                h2 { class: "modal__title", "Add to {pair}" }
+                h2 { class: "modal__title", "Add to {format::base_symbol(&pair)} position" }
 
                 if !allowed {
                     div { class: "notice",
@@ -505,9 +597,9 @@ fn AddDialog(
                     div { class: "error", "{message}" }
                 }
 
-                div { class: "row",
+                div { class: "modal__actions",
                     button {
-                        class: "btn btn--ghost btn--row",
+                        class: "btn btn--outline btn--row",
                         disabled: busy(),
                         onclick: move |_| on_cancel.call(()),
                         "Cancel"

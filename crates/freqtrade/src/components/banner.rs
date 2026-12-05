@@ -3,6 +3,8 @@
 use dioxus::prelude::*;
 use ft_types::api::ErrorKind;
 
+use crate::components::icons::{Ic, Icon};
+
 /// "Offline · Last synced Xm ago", shown above a screen served from cache.
 ///
 /// The server decides staleness, so every screen renders the same banner from
@@ -11,11 +13,26 @@ use ft_types::api::ErrorKind;
 pub fn OfflineBanner(last_synced: Option<String>) -> Element {
     rsx! {
         div { class: "banner",
-            span { "⚠" }
+            Icon { icon: Ic::WifiOff, size: 18 }
             match last_synced {
                 Some(ago) => rsx! { span { "Offline · last synced {ago}" } },
                 None => rsx! { span { "Offline · showing cached data" } },
             }
+        }
+    }
+}
+
+/// An empty or failed state: icon, title, and optional explanation.
+#[component]
+pub fn EmptyState(icon: Ic, title: String, #[props(default)] text: String, children: Element) -> Element {
+    rsx! {
+        div { class: "empty",
+            span { class: "empty__icon", Icon { icon, size: 24, stroke: 1.8 } }
+            div { class: "empty__title", "{title}" }
+            if !text.is_empty() {
+                p { class: "empty__text", "{text}" }
+            }
+            {children}
         }
     }
 }
@@ -28,29 +45,24 @@ pub fn OfflineBanner(last_synced: Option<String>) -> Element {
 #[component]
 pub fn ErrorView(kind: ErrorKind, message: String, on_retry: EventHandler<()>) -> Element {
     let (icon, title) = match kind {
-        ErrorKind::Offline => ("📡", "Can't reach this bot"),
-        ErrorKind::Auth => ("🔑", "Credentials rejected"),
-        ErrorKind::NotFound => ("🔍", "Not found"),
-        ErrorKind::BadRequest => ("⚠", "Bad request"),
-        ErrorKind::Internal => ("⚠", "Something went wrong"),
+        ErrorKind::Offline => (Ic::WifiOff, "Can't reach this bot"),
+        ErrorKind::Auth => (Ic::Key, "Credentials rejected"),
+        ErrorKind::NotFound => (Ic::Search, "Not found"),
+        ErrorKind::BadRequest => (Ic::Alert, "Bad request"),
+        ErrorKind::Internal => (Ic::Alert, "Something went wrong"),
     };
 
     rsx! {
-        div { class: "empty",
-            div { class: "empty__icon", "{icon}" }
-            div { class: "empty__title", "{title}" }
-            p { class: "muted", "{message}" }
+        EmptyState { icon, title: title.to_string(), text: message,
             if kind == ErrorKind::Auth {
-                p { class: "muted",
+                p { class: "empty__text",
                     "Remove the bot and add it again with the correct password."
                 }
             } else {
-                div { style: "margin-top:16px",
-                    button {
-                        class: "btn btn--ghost",
-                        onclick: move |_| on_retry.call(()),
-                        "Retry"
-                    }
+                button {
+                    class: "btn btn--outline btn--auto",
+                    onclick: move |_| on_retry.call(()),
+                    "Retry"
                 }
             }
         }

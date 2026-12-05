@@ -54,6 +54,9 @@ pub struct App {
     /// their resource closure, which makes a push arrive as an ordinary
     /// dependency change rather than a separate update path.
     pub revision: Signal<u64>,
+    /// Bumped by a pull-to-refresh gesture. The visible screen watches it and
+    /// forces a refetch, which replaces the old per-screen Refresh buttons.
+    pub pull: Signal<u64>,
 }
 
 impl App {
@@ -66,6 +69,7 @@ impl App {
             loading: Signal::new(true),
             error: Signal::new(None),
             revision: Signal::new(0),
+            pull: Signal::new(0),
         });
 
         use_future(move || async move {

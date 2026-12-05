@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use crate::components::{BottomNav, Header};
+use crate::components::{BottomNav, Header, Ic, Icon, Loading};
 use crate::screens::{Bots, Chart, ClosedTrades, Dashboard, Logs, OpenTrades};
 use crate::state::App as AppState;
 
@@ -15,6 +15,76 @@ use crate::state::App as AppState;
 /// entirely. There is nothing for that path to get wrong if the CSS is simply
 /// part of the page.
 const MAIN_CSS: &str = include_str!("../assets/main.css");
+
+/// Manrope, embedded as a data URL for the same reason: there is no font
+/// server on a phone in a tunnel, and a fallback font changes every layout.
+const FONT_CSS: &str = include_str!("../assets/font.css");
+
+/// Pull-to-refresh, and F5 / Ctrl+R on desktop.
+///
+/// Touch gestures are handled in the page rather than through Dioxus events:
+/// deciding whether a pull may start needs the scroll position of whatever is
+/// under the finger, which only the DOM knows. The script reports a completed
+/// pull over the eval channel and the Rust side does the refreshing.
+///
+/// Listeners are installed once per page; a re-run only swaps the channel
+/// they report to. The trailing promise keeps the script, and with it the
+/// channel, alive.
+const PULL_JS: &str = r#"
+window.__ptrSend = (v) => dioxus.send(v);
+if (!window.__ptrInstalled) {
+  window.__ptrInstalled = true;
+  const THRESHOLD = 64, MAX = 96;
+  let startY = null, pulled = 0;
+  const indicator = () => document.getElementById('ptr');
+  const blocked = (el) => {
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollTop > 0) return true;
+      if (el.classList && (el.classList.contains('plot') || el.classList.contains('modal__scrim') || el.classList.contains('spark'))) return true;
+    }
+    return false;
+  };
+  const reset = () => {
+    const el = indicator();
+    if (el) { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; el.classList.remove('ptr--spin'); }
+  };
+  document.addEventListener('touchstart', (e) => {
+    startY = null;
+    if (window.scrollY > 0 || e.touches.length !== 1 || blocked(e.target)) return;
+    startY = e.touches[0].clientY; pulled = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (startY === null) return;
+    pulled = Math.min(MAX, Math.max(0, e.touches[0].clientY - startY) * 0.5);
+    const el = indicator();
+    if (el) {
+      el.style.transition = 'none';
+      el.style.transform = `translate(-50%, ${pulled}px) rotate(${pulled * 4}deg)`;
+      el.style.opacity = Math.min(1, pulled / THRESHOLD);
+    }
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (startY === null) return;
+    startY = null;
+    const el = indicator();
+    if (pulled >= THRESHOLD) {
+      window.__ptrSend(true);
+      if (el) { el.style.transition = ''; el.style.transform = `translate(-50%, ${THRESHOLD}px)`; el.classList.add('ptr--spin'); }
+      setTimeout(reset, 900);
+    } else {
+      reset();
+    }
+    pulled = 0;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))) {
+      e.preventDefault();
+      window.__ptrSend(true);
+    }
+  });
+}
+await new Promise(() => {});
+"#;
 
 /// Screens, in the legacy tab order.
 #[derive(Routable, Clone, PartialEq, Debug)]
@@ -47,6 +117,7 @@ pub fn App() -> Element {
     let previous_crash = crate::logging::last_crash();
 
     rsx! {
+        document::Style { {FONT_CSS} }
         document::Style { {MAIN_CSS} }
         // Dioxus renders into <body>, so the theme attribute goes on a wrapper
         // rather than <html>; the CSS selector matches either.
@@ -63,32 +134,51 @@ pub fn App() -> Element {
     }
 }
 
-/// Chrome shared by every screen.
+/// Chrome shared by every screen: the header and the floating nav.
 ///
-/// With no bots configured there is nothing for five of the six tabs to show,
-/// so the Bots screen takes over the whole shell — the same thing `AppShell`
-/// did when `_activeBot` was null.
+/// With no bots configured there is nothing for the other screens to show, so
+/// the Bots screen takes over the whole shell — the same thing `AppShell` did
+/// when `_activeBot` was null. The Bots screen is also full-screen when opened
+/// from the header, with its own back button instead of the nav.
 #[component]
 fn Shell() -> Element {
     let state = AppState::get();
     let has_bots = !state.bots.read().is_empty();
     let settled = !*state.loading.read();
     let has_active = state.active.read().is_some();
+    let route: Route = use_route();
+    let on_bots = matches!(route, Route::Bots {});
+
+    let mut pull = state.pull;
+    use_future(move || async move {
+        let mut channel = document::eval(PULL_JS);
+        while channel.recv::<bool>().await.is_ok() {
+            pull += 1;
+        }
+    });
 
     rsx! {
-        Header {}
+        div { id: "ptr", class: "ptr", "aria-hidden": "true",
+            Icon { icon: Ic::Refresh, size: 18, stroke: 2.0 }
+        }
         if settled && !has_bots {
             Bots {}
-        } else if !has_active {
-            // Screens are not mounted until a bot is selected. Mounting them
-            // earlier meant each one ran its fetch with no bot id, returned
-            // nothing, and then sat on that result — a permanent spinner
-            // behind a header that was showing the bot's name perfectly well.
-            div { class: "empty", span { class: "spinner" } }
-        } else {
+        } else if on_bots {
             Outlet::<Route> {}
+        } else {
+            Header {}
+            main { class: "main",
+                if !has_active {
+                    // Screens are not mounted until a bot is selected. Mounting
+                    // them earlier meant each one ran its fetch with no bot id,
+                    // returned nothing, and then sat on that result.
+                    Loading {}
+                } else {
+                    Outlet::<Route> {}
+                }
+            }
+            BottomNav {}
         }
-        BottomNav {}
     }
 }
 
@@ -96,9 +186,9 @@ fn Shell() -> Element {
 #[component]
 fn FailureReport(title: String, detail: String) -> Element {
     rsx! {
-        div { class: "content",
+        main { class: "main",
             div { class: "empty",
-                div { class: "empty__icon", "⚠" }
+                span { class: "empty__icon", Icon { icon: Ic::Alert, size: 24 } }
                 div { class: "empty__title", "{title}" }
                 pre { class: "failure", "{detail}" }
             }
@@ -114,14 +204,14 @@ fn CrashNotice(note: String) -> Element {
         return rsx! {};
     }
     rsx! {
-        div { class: "content", style: "padding-bottom:0",
+        div { class: "crash",
             div { class: "banner banner--crash",
                 div { style: "flex:1;min-width:0",
-                    div { style: "font-weight:650;margin-bottom:4px", "The app closed unexpectedly last time" }
+                    div { style: "font-weight:700;margin-bottom:4px", "The app closed unexpectedly last time" }
                     pre { class: "failure", "{note}" }
                 }
                 button {
-                    class: "btn btn--ghost btn--small",
+                    class: "btn btn--outline btn--auto",
                     onclick: move |_| dismissed.set(true),
                     "Dismiss"
                 }
