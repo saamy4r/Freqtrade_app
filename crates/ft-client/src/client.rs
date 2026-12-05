@@ -424,14 +424,20 @@ impl FreqtradeClient {
         .await
     }
 
-    /// `POST /forceexit` — places a limit order at the current bid.
+    /// `POST /forceexit` — a market order, or a limit order at Freqtrade's
+    /// configured exit price.
     ///
     /// `amount` (base currency) below the trade's amount is a partial exit;
     /// `None` exits the whole position.
     ///
     /// Real money on a live bot; the UI confirms before calling this.
-    pub async fn force_exit(&self, trade_id: i64, amount: Option<f64>) -> Result<StatusMessage> {
-        let body = ForceExitRequest::limit(trade_id, amount);
+    pub async fn force_exit(
+        &self,
+        trade_id: i64,
+        amount: Option<f64>,
+        market: bool,
+    ) -> Result<StatusMessage> {
+        let body = ForceExitRequest::new(trade_id, amount, market);
         self.send(Method::POST, "/forceexit", &[], Some(&body))
             .await
     }

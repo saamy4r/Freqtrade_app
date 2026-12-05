@@ -209,10 +209,10 @@ pub async fn candles(id: &str, pair: &str, refresh: bool) -> Result<Envelope<Can
 }
 
 /// `amount` is in base currency; `None` exits the whole trade.
-pub async fn force_exit(id: &str, trade_id: i64, amount: Option<f64>) -> Result<ActionResult> {
+pub async fn force_exit(id: &str, trade_id: i64, amount: Option<f64>, market: bool) -> Result<ActionResult> {
     post(
         &format!("/bots/{id}/forceexit"),
-        &ft_types::api::ForceExitBody { trade_id, amount },
+        &ft_types::api::ForceExitBody { trade_id, amount, market },
     )
     .await
 }

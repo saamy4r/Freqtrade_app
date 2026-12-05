@@ -453,6 +453,32 @@ h1, h2, p { margin: 0; }
 
 /* ---------- closed trades ---------- */
 
+/* Why the trade opened and closed: strategy tags, which can be long and
+   are the reader's own names, so they wrap rather than truncate. */
+.tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.tags__item {
+  flex: 1 1 140px; min-width: 0;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--divider); border-radius: 12px;
+}
+.tags__label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.tags__value { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+
+/* Two columns of label over value, ruled between rows. */
+.facts {
+  display: grid; grid-template-columns: 1fr 1fr;
+  column-gap: 16px; margin: 0;
+}
+.facts__item {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 9px 0;
+  border-top: 1px solid var(--divider);
+  min-width: 0;
+}
+.facts__label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.facts__value { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+
 .day { display: flex; flex-direction: column; gap: 8px; }
 .day__head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px; }
 .day__title { font-size: 13px; font-weight: 700; color: var(--text-muted); }

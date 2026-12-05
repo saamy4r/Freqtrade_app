@@ -12,7 +12,7 @@ use crate::error::Result;
 
 /// Bumped whenever the schema changes; [`migrate`] steps up from whatever the
 /// file has.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Applies any migrations the database is missing.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -31,11 +31,21 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if current < 1 {
         conn.execute_batch(V1)?;
     }
+    if current < 2 {
+        conn.execute_batch(V2)?;
+    }
 
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tracing::info!(from = current, to = SCHEMA_VERSION, "migrated store");
     Ok(())
 }
+
+/// 2.3.0 reads more of each trade (entry tag, fees, price range). Payloads
+/// hold only the fields the app knew about when they were stored, and the
+/// sync fetches only trades it does not have, so cached closed trades would
+/// never gain them. Dropping the closed ones makes the next sync re-read them
+/// whole; open trades are replaced on every refresh anyway.
+const V2: &str = "DELETE FROM trades WHERE is_open = 0;";
 
 const V1: &str = r#"
 CREATE TABLE bots (

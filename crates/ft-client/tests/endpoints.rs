@@ -121,8 +121,29 @@ async fn force_exit_posts_a_limit_order() {
         .mount(&server)
         .await;
 
-    let result = client.force_exit(42, None).await.unwrap();
+    let result = client.force_exit(42, None, false).await.unwrap();
     assert!(result.result.contains("exit order"));
+}
+
+#[tokio::test]
+async fn force_exit_posts_a_market_order() {
+    let server = MockServer::start().await;
+    let client = logged_in(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/forceexit"))
+        .and(body_json(serde_json::json!({
+            "tradeid": "42", "ordertype": "market", "amount": 0.25
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"result": "Created exit order for trade 42."})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client.force_exit(42, Some(0.25), true).await.unwrap();
 }
 
 #[tokio::test]
@@ -143,7 +164,7 @@ async fn partial_exit_posts_the_amount() {
         .mount(&server)
         .await;
 
-    client.force_exit(42, Some(0.25)).await.unwrap();
+    client.force_exit(42, Some(0.25), false).await.unwrap();
 }
 
 #[tokio::test]

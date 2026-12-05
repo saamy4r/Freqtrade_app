@@ -20,6 +20,8 @@ pub fn ClosedTrades() -> Element {
     let active = app.active;
     let revision = app.revision;
     let mut force = use_signal(|| false);
+    // One trade open at a time, as on the Open screen.
+    let mut expanded = use_signal(|| None::<i64>);
 
     let mut data = use_resource(move || {
         let id = active.read().clone();
@@ -152,7 +154,19 @@ pub fn ClosedTrades() -> Element {
                                     }
                                     div { class: "card card--list",
                                         for trade in day_trades {
-                                            ClosedTradeRow { key: "{trade.trade_id}", trade }
+                                            ClosedTradeRow {
+                                                key: "{trade.trade_id}",
+                                                expanded: *expanded.read() == Some(trade.trade_id),
+                                                on_toggle: {
+                                                    let id = trade.trade_id;
+                                                    move |_| {
+                                                        let next = if *expanded.peek() == Some(id) { None } else { Some(id) };
+                                                        expanded.set(next);
+                                                    }
+                                                },
+                                                currency: currency.clone(),
+                                                trade,
+                                            }
                                         }
                                     }
                                 }

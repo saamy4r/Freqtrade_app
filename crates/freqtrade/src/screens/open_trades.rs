@@ -293,9 +293,8 @@ const EXIT_SIZES: [u32; 4] = [25, 50, 75, 100];
 
 /// Force-exit confirmation, for the whole trade or part of it.
 ///
-/// Shows the P/L that would be realised, and says plainly that a limit order
-/// goes in at the current bid — the same wording the legacy dialog used,
-/// because it sets the right expectation about fills.
+/// Shows the P/L that would be realised, and what the chosen order type means
+/// for when it fills.
 #[component]
 fn ExitDialog(
     trade: Trade,
@@ -307,6 +306,10 @@ fn ExitDialog(
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut size = use_signal(|| 100u32);
+    // Market by default. A limit exit goes in at the bot's exit price and,
+    // once the price moves away, sits as Order pending until the strategy's
+    // unfilled timeout -- which reads as the close not working.
+    let mut market = use_signal(|| true);
 
     let tone = Tone::of(trade.profit_ratio);
     let trade_id = trade.trade_id;
@@ -331,9 +334,10 @@ fn ExitDialog(
         // `None` lets Freqtrade sell exactly what it holds, rather than an
         // amount recomputed here that could fall a rounding step short.
         let amount = (!full).then_some(sell_amount);
+        let market = market();
         spawn(async move {
             let Some(bot) = bot else { return };
-            match api::force_exit(&bot, trade_id, amount).await {
+            match api::force_exit(&bot, trade_id, amount, market).await {
                 Ok(_) => on_done.call(()),
                 Err(e) => {
                     error.set(Some(e.message));
@@ -359,6 +363,21 @@ fn ExitDialog(
                     }
                 }
 
+                div { class: "choices",
+                    button {
+                        class: if market() { "choice choice--on" } else { "choice" },
+                        disabled: busy(),
+                        onclick: move |_| market.set(true),
+                        "Market"
+                    }
+                    button {
+                        class: if market() { "choice" } else { "choice choice--on" },
+                        disabled: busy(),
+                        onclick: move |_| market.set(false),
+                        "Limit"
+                    }
+                }
+
                 div { class: "exit-preview",
                     div { class: "exit-preview__row",
                         span { class: "muted", "Current price" }
@@ -381,8 +400,13 @@ fn ExitDialog(
                 }
 
                 div { class: "modal__body",
-                    "A limit order will be placed at the current bid price. "
-                    "It may not fill immediately if the market moves."
+                    if market() {
+                        "A market order closes right away at the current price; "
+                        "the final price can differ slightly from the one shown."
+                    } else {
+                        "A limit order goes in at the bot's exit price and waits until the "
+                        "price reaches it; the trade shows Order pending until then."
+                    }
                     if !full {
                         " The rest of the trade stays open."
                     }
@@ -405,8 +429,10 @@ fn ExitDialog(
                         onclick: confirm,
                         if busy() {
                             span { class: "spinner" } "Placing…"
+                        } else if full && market() {
+                            "Close at market"
                         } else if full {
-                            "Close trade"
+                            "Place limit order"
                         } else {
                             "Close {size}%"
                         }

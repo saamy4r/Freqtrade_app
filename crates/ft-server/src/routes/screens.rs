@@ -676,7 +676,7 @@ fn build_overlays(
 
 /// `POST /api/bots/:id/forceexit`
 ///
-/// Places a real limit order. The UI confirms first; nothing here second-guesses
+/// Places a real exit order. The UI confirms first; nothing here second-guesses
 /// that, but it is deliberately not part of any aggregated read.
 pub async fn force_exit(
     State(state): State<AppState>,
@@ -689,8 +689,14 @@ pub async fn force_exit(
     fetch::revalidate(&state, &bot_id, true).await;
 
     let client = state.client(&bot_id).await?;
-    let result = client.force_exit(body.trade_id, body.amount).await?;
-    tracing::info!(bot_id, trade_id = body.trade_id, amount = ?body.amount, "force exit requested");
+    let result = client.force_exit(body.trade_id, body.amount, body.market).await?;
+    tracing::info!(
+        bot_id,
+        trade_id = body.trade_id,
+        amount = ?body.amount,
+        market = body.market,
+        "force exit requested"
+    );
 
     // The open set just changed. Drop the freshness mark so the next read
     // refetches, rather than serving a cached list that still shows the trade

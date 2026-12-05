@@ -246,6 +246,9 @@ pub struct ForceExitBody {
     /// Base-currency amount for a partial exit; `None` exits everything.
     #[serde(default)]
     pub amount: Option<f64>,
+    /// Market fills now; limit waits at Freqtrade's exit price.
+    #[serde(default)]
+    pub market: bool,
 }
 
 /// Adds to an open trade (manual DCA).

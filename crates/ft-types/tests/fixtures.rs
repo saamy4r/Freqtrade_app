@@ -269,7 +269,7 @@ fn every_type_degrades_instead_of_failing() {
 
 #[test]
 fn force_exit_builds_a_limit_order() {
-    let body = ForceExitRequest::limit(42, None);
+    let body = ForceExitRequest::new(42, None, false);
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"tradeid": "42", "ordertype": "limit"}),
@@ -277,8 +277,17 @@ fn force_exit_builds_a_limit_order() {
 }
 
 #[test]
+fn force_exit_builds_a_market_order() {
+    let body = ForceExitRequest::new(42, None, true);
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({"tradeid": "42", "ordertype": "market"}),
+    );
+}
+
+#[test]
 fn partial_exit_carries_the_amount() {
-    let body = ForceExitRequest::limit(42, Some(0.5));
+    let body = ForceExitRequest::new(42, Some(0.5), false);
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"tradeid": "42", "ordertype": "limit", "amount": 0.5}),

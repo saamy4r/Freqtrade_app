@@ -453,3 +453,40 @@ fn the_database_survives_being_reopened() {
     assert_eq!(store.closed_trade_count(&bot_id).unwrap(), 1);
     assert_eq!(store.password(&bot_id).unwrap(), "alpha-secret");
 }
+
+// ---------------------------------------------------------------------------
+// Migrations
+// ---------------------------------------------------------------------------
+
+/// Version 2 drops cached closed trades so the next sync re-reads them with
+/// the fields added in 2.3.0. Bots, credentials and open trades must survive.
+#[test]
+fn v2_migration_drops_only_closed_trades() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let key = StaticKey::random().unwrap();
+
+    let bot = {
+        let store = Store::open(&path, &key).unwrap();
+        let bot = store.add_bot(new_bot("alpha")).unwrap();
+        store.upsert_trades(&bot.id, &[closed(1, 1_000, 1.0), closed(2, 2_000, -1.0)]).unwrap();
+        store.replace_open_trades(&bot.id, &[open(3, 3_000)]).unwrap();
+        bot
+    };
+    // Wind the file back to version 1, as a 2.2.0 install would have left it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 1)
+        .unwrap();
+
+    let store = Store::open(&path, &key).unwrap();
+    assert_eq!(store.closed_trade_count(&bot.id).unwrap(), 0);
+    assert_eq!(store.open_trades(&bot.id).unwrap().len(), 1);
+    assert_eq!(store.password(&bot.id).unwrap(), "alpha-secret");
+
+    // And a second open at version 2 leaves new closed trades alone.
+    store.upsert_trades(&bot.id, &[closed(1, 1_000, 1.0)]).unwrap();
+    drop(store);
+    let store = Store::open(&path, &key).unwrap();
+    assert_eq!(store.closed_trade_count(&bot.id).unwrap(), 1);
+}

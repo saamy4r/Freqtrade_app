@@ -155,6 +155,8 @@ pub struct Trade {
     #[serde(default, deserialize_with = "de_i64_opt")]
     pub close_timestamp: Option<i64>,
     pub exit_reason: Option<String>,
+    /// The strategy's tag on the entry signal; `None` when it set none.
+    pub enter_tag: Option<String>,
     pub strategy: Option<String>,
     #[serde(default, deserialize_with = "de_i64_opt")]
     pub timeframe: Option<i64>,
@@ -169,6 +171,19 @@ pub struct Trade {
     /// Filled entries, so 2 or more means the trade has been added to.
     #[serde(default, deserialize_with = "de_i64_opt")]
     pub nr_of_successful_entries: Option<i64>,
+    #[serde(default, deserialize_with = "de_i64_opt")]
+    pub nr_of_successful_exits: Option<i64>,
+    /// Largest stake the trade held, which exceeds `stake_amount` after a
+    /// partial exit.
+    pub max_stake_amount: Option<f64>,
+    /// Fees paid in the fee currency (usually the stake currency).
+    pub fee_open_cost: Option<f64>,
+    pub fee_close_cost: Option<f64>,
+    /// Futures only: net funding paid (negative) or received.
+    pub funding_fees: Option<f64>,
+    /// Lowest and highest price seen while the trade was open.
+    pub min_rate: Option<f64>,
+    pub max_rate: Option<f64>,
 }
 
 impl Trade {
@@ -545,12 +560,13 @@ pub struct ForceExitRequest {
 }
 
 impl ForceExitRequest {
-    /// A limit exit at the current bid, which is the only order type the UI
-    /// offers. `amount` of `None` closes the whole trade.
-    pub fn limit(trade_id: i64, amount: Option<f64>) -> Self {
+    /// A market exit fills now; a limit exit goes in at Freqtrade's configured
+    /// exit price and can sit unfilled if the price moves away from it.
+    /// `amount` of `None` closes the whole trade.
+    pub fn new(trade_id: i64, amount: Option<f64>, market: bool) -> Self {
         Self {
             tradeid: trade_id.to_string(),
-            ordertype: "limit".to_owned(),
+            ordertype: if market { "market" } else { "limit" }.to_owned(),
             amount,
         }
     }

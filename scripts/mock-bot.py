@@ -30,7 +30,14 @@ for i in range(1, N + 1):
         "close_rate": round(curve(close), 4),
         "profit_ratio": round(profit / 100, 5), "profit_abs": profit,
         "open_timestamp": close - 7_200_000, "close_timestamp": close,
-        "exit_reason": "roi" if win else "stop_loss",
+        "exit_reason": "roi" if win else random.choice(["stop_loss", "trailing_stop_loss", "exit_signal"]),
+        "enter_tag": random.choice(["L1_4h_bias_2h_disp", "breakout", "pullback", None]),
+        "leverage": random.choice([1.0, 2.0, 3.0]), "trading_mode": "futures",
+        "amount": round(100.0 / curve(close - STEP), 5),
+        "nr_of_successful_entries": random.choice([1, 1, 1, 2]), "nr_of_successful_exits": 1,
+        "fee_open_cost": 0.02, "fee_close_cost": 0.05,
+        "funding_fees": round(-random.uniform(0, 0.08), 4),
+        "min_rate": round(curve(close - STEP) * 0.985, 4), "max_rate": round(curve(close - STEP) * 1.02, 4),
     })
 TOTAL = round(sum(t["profit_abs"] for t in TRADES), 4)
 WINS = sum(1 for t in TRADES if t["profit_abs"] > 0)
@@ -123,7 +130,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); self._send(route(u.path, parse_qs(u.query)))
     def do_POST(self):
-        u = urlparse(self.path); self._send(route(u.path, parse_qs(u.query)))
+        u = urlparse(self.path)
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        if u.path.endswith("/forceexit"):
+            # Echo what was asked for, so the order type the app sends is
+            # visible in the mock's output.
+            print("forceexit", body.decode(), flush=True)
+            return self._send({"result": f"Created exit order for trade {json.loads(body).get('tradeid')}."})
+        self._send(route(u.path, parse_qs(u.query)))
     def log_message(self, *a): pass
 
 HTTPServer(("127.0.0.1", 8899), H).serve_forever()
