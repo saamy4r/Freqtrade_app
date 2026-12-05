@@ -23,7 +23,7 @@ Written in Rust. Version 2 is a complete rewrite of the original Flutter app.
 **Linux** — extract and run:
 
 ```bash
-tar -xzf freqtrade-visualizer-v2.2.0-linux-x64.tar.gz
+tar -xzf freqtrade-visualizer-v2.3.0-linux-x64.tar.gz
 ./freqtrade-visualizer/freqtrade
 ```
 
@@ -31,7 +31,7 @@ Or install it properly for your user — a launcher entry and icon, no root,
 nothing outside `~/.local`:
 
 ```bash
-scripts/install-linux.sh freqtrade-visualizer-v2.2.0-linux-x64.tar.gz
+scripts/install-linux.sh freqtrade-visualizer-v2.3.0-linux-x64.tar.gz
 scripts/install-linux.sh --uninstall     # leaves your bots and trades alone
 ```
 
@@ -45,9 +45,10 @@ config), reachable from the device.
 
 - **Open trades** — portfolio value, free and staked balance, and live P/L. Tap a
   trade to see its entry, current price and stake, and to close it (all of it or
-  part) or add to it. Closing places a limit order at the current bid, after
-  showing you the P/L you would realise.
+  part) or add to it, at market or with a limit order. Closing shows you the
+  P/L you would realise first.
 - **Closed trades** — realised profit, win rate, and full history grouped by day.
+  Tap a trade for its entry tag, exit reason, leverage, fees and timing.
 - **Stats** — cumulative profit, extended to where it stands with your open trades
   included, plus win rate, profit factor, holding time, drawdown and the bot's
   configuration.
