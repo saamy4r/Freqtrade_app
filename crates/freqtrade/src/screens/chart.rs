@@ -134,61 +134,73 @@ pub fn Chart() -> Element {
         .map(|short| if short { "open short" } else { "open long" });
     let pair_label = display_pair(selected_pair.as_deref().unwrap_or("Pick a pair")).to_owned();
 
+    // The pair picker heads the chart card in every state, so it is built
+    // once and placed by whichever branch renders.
+    let picker = rsx! {
+        label { class: "pair-pick",
+            Monogram { symbol: format::base_symbol(selected_pair.as_deref().unwrap_or_default()).to_string(), size: 32 }
+            span { class: "pair-pick__text",
+                span { class: "pair-pick__name", "{pair_label}" }
+                if !market.is_empty() {
+                    span { class: "pair-pick__sub", "{market}" }
+                }
+            }
+            Icon { icon: Ic::ChevronDown, size: 14, stroke: 2.0 }
+            // The native picker sits invisibly over the pill, so a tap opens
+            // the platform's own list.
+            select {
+                class: "pair-pick__select",
+                "aria-label": "Pair",
+                value: selected_pair.clone().unwrap_or_default(),
+                onchange: move |event| selected.set(Some(event.value())),
+                for pair in available.iter() {
+                    option {
+                        key: "{pair.pair}",
+                        value: "{pair.pair}",
+                        selected: selected_pair.as_deref() == Some(pair.pair.as_str()),
+                        // A pair the bot is currently in carries its live
+                        // P/L, so the list itself says where the action is.
+                        match pair.open_profit_ratio {
+                            Some(ratio) => format!("{}  ({})", display_pair(&pair.pair), format::percent(ratio)),
+                            None => display_pair(&pair.pair).to_owned(),
+                        }
+                    }
+                }
+            }
+        }
+    };
+    // Right of the date range: the open trade on this pair, if there is one.
+    let open = rsx! {
+        if let Some(ratio) = current.and_then(|c| c.open_profit_ratio) {
+            span { class: "chart-open",
+                if let Some(side) = open_side {
+                    "{side}"
+                }
+                span { class: "pill pill--{Tone::of(ratio).class()}", "{format::percent(ratio)}" }
+            }
+        }
+    };
+
     rsx! {
         div { class: "screen",
             if available.is_empty() {
                 Loading {}
             } else {
-                div { class: "pair-bar",
-                    label { class: "pair-pick",
-                        Monogram { symbol: format::base_symbol(selected_pair.as_deref().unwrap_or_default()).to_string() }
-                        span { class: "pair-pick__text",
-                            span { class: "pair-pick__name", "{pair_label}" }
-                            if !market.is_empty() {
-                                span { class: "pair-pick__sub", "{market}" }
-                            }
-                        }
-                        Icon { icon: Ic::ChevronDown, size: 14, stroke: 2.0 }
-                        // The native picker sits invisibly over the pill, so a
-                        // tap opens the platform's own list.
-                        select {
-                            class: "pair-pick__select",
-                            "aria-label": "Pair",
-                            value: selected_pair.clone().unwrap_or_default(),
-                            onchange: move |event| selected.set(Some(event.value())),
-                            for pair in available.iter() {
-                                option {
-                                    key: "{pair.pair}",
-                                    value: "{pair.pair}",
-                                    selected: selected_pair.as_deref() == Some(pair.pair.as_str()),
-                                    // A pair the bot is currently in carries
-                                    // its live P/L, so the list itself says
-                                    // where the action is.
-                                    match pair.open_profit_ratio {
-                                        Some(ratio) => format!("{}  ({})", display_pair(&pair.pair), format::percent(ratio)),
-                                        None => display_pair(&pair.pair).to_owned(),
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let Some(ratio) = current.and_then(|c| c.open_profit_ratio) {
-                        div { class: "pair-bar__open",
-                            span { class: "pill pill--{Tone::of(ratio).class()}", "{format::percent(ratio)}" }
-                            if let Some(side) = open_side {
-                                span { class: "pair-bar__side", "{side}" }
-                            }
-                        }
-                    }
-                }
-
                 match &*candles.read_unchecked() {
-                    None | Some(None) => rsx! { Loading {} },
+                    None | Some(None) => rsx! {
+                        div { class: "card card--chart",
+                            div { class: "chart-top", {picker.clone()} }
+                            Loading {}
+                        }
+                    },
                     Some(Some(Err(e))) => rsx! {
-                        ErrorView {
-                            kind: e.kind,
-                            message: e.message.clone(),
-                            on_retry: move |_| refresh(),
+                        div { class: "card card--chart",
+                            div { class: "chart-top", {picker.clone()} }
+                            ErrorView {
+                                kind: e.kind,
+                                message: e.message.clone(),
+                                on_retry: move |_| refresh(),
+                            }
                         }
                     },
                     // Keyed by pair, so switching pairs starts the new one at
@@ -202,6 +214,8 @@ pub fn Chart() -> Element {
                                 candles: envelope.data.candles.clone(),
                                 overlays: envelope.data.overlays.clone(),
                                 timeframe: envelope.data.timeframe.clone(),
+                                picker: picker.clone(),
+                                open: open.clone(),
                             }
                         }
                     },

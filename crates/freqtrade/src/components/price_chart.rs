@@ -50,7 +50,15 @@ fn nice_ticks(lo: f64, hi: f64) -> (Vec<f64>, usize) {
 }
 
 #[component]
-pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>, timeframe: String) -> Element {
+pub fn PriceChart(
+    candles: Vec<Candle>,
+    overlays: Vec<TradeOverlay>,
+    timeframe: String,
+    /// The pair picker, top left of the card.
+    picker: Element,
+    /// What sits right of the date range: the open trade's side and P/L.
+    open: Element,
+) -> Element {
     // Offset of the window's first bar. `None` means "the most recent bars",
     // which is where a price chart should open and which cannot be expressed
     // as a number before the candle count is known.
@@ -62,6 +70,7 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>, timeframe: 
     if total < 2 {
         return rsx! {
             div { class: "card card--chart",
+                div { class: "chart-top", {picker} }
                 div { class: "empty",
                     span { class: "empty__icon", Icon { icon: Ic::Candles, size: 24 } }
                     div { class: "empty__title", "No candles for this pair yet." }
@@ -187,9 +196,19 @@ pub fn PriceChart(candles: Vec<Candle>, overlays: Vec<TradeOverlay>, timeframe: 
 
     rsx! {
         div { class: "card card--chart",
+            div { class: "chart-top",
+                {picker}
+                // The bot's own timeframe. It is fixed by the strategy, so
+                // this is one lit segment rather than a picker.
+                if !timeframe.is_empty() {
+                    span { class: "seg",
+                        span { class: "seg__item seg__item--on", "{timeframe}" }
+                    }
+                }
+            }
             div { class: "chart-head",
                 span { class: "chart-head__range", "{format::date_range(from_time, to_time)}" }
-                span { class: "chart-head__tf", "{timeframe}" }
+                {open}
             }
 
             div {
