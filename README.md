@@ -20,20 +20,24 @@ Written in Rust. Version 2 is a complete rewrite of the original Flutter app.
 
 **Android** — enable *Install from unknown sources*, then open the APK.
 
-**Linux** — extract and run:
+**Linux** — open a terminal, paste this line and press Enter:
 
 ```bash
-tar -xzf freqtrade-visualizer-v2.3.1-linux-x64.tar.gz
-./freqtrade-visualizer/freqtrade
+curl -fsSL https://raw.githubusercontent.com/saamy4r/Freqtrade_app/main/scripts/install-linux.sh | bash
 ```
 
-Or install it properly for your user — a launcher entry and icon, no root,
-nothing outside `~/.local`:
+That's it: *Freqtrade Visualizer* appears in your app menu. No password, no
+root, everything stays in your home folder. Run the same line again later to
+update to the newest version.
+
+To uninstall (your bots and trades are kept):
 
 ```bash
-scripts/install-linux.sh freqtrade-visualizer-v2.3.1-linux-x64.tar.gz
-scripts/install-linux.sh --uninstall     # leaves your bots and trades alone
+curl -fsSL https://raw.githubusercontent.com/saamy4r/Freqtrade_app/main/scripts/install-linux.sh | bash -s -- --uninstall
 ```
+
+Prefer not to install? Download the `linux-x64.tar.gz` from the release page,
+extract it and run `./freqtrade-visualizer/freqtrade`.
 
 The installed command is `freqtrade-visualizer`, not `freqtrade`, so it cannot
 shadow the Freqtrade bot software on your `PATH`.
