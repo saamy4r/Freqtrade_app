@@ -61,7 +61,8 @@ pub fn OpenTradeRow(
     let has_actions = on_exit.is_some() || on_add.is_some();
 
     rsx! {
-        div { class: if expanded { "row row--open" } else { "row" },
+        div {
+            class: if expanded { "row row--open tint-{format::tint_index(&symbol, 8)}" } else { "row" },
             div {
                 class: "row__head",
                 role: "button",
@@ -151,7 +152,8 @@ pub fn ClosedTradeRow(trade: Trade, expanded: bool, on_toggle: EventHandler<()>,
     let facts = if expanded { closed_facts(&trade, &currency, opened, closed, held.clone()) } else { Vec::new() };
 
     rsx! {
-        div { class: if expanded { "row row--open" } else { "row" },
+        div {
+            class: if expanded { "row row--open tint-{format::tint_index(&symbol, 8)}" } else { "row" },
             div {
                 class: "row__head",
                 role: "button",

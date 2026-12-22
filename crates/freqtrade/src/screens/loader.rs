@@ -3,6 +3,7 @@
 use dioxus::prelude::*;
 use time::OffsetDateTime;
 
+use crate::app::{PaneTab, SelectedTab};
 use crate::format;
 use crate::state::App;
 
@@ -29,15 +30,24 @@ pub fn now_millis() -> i64 {
 ///
 /// Only a change after mount counts: the effect also runs once when the
 /// screen appears, and that must not force a refetch the screen's own
-/// resource is already making.
+/// resource is already making. Tab screens stay mounted while hidden, so a
+/// pull only refreshes the one in view.
 pub fn use_pull_refresh(mut refresh: impl FnMut() + 'static) {
     let pull = App::get().pull;
+    let selected = use_hook(try_consume_context::<SelectedTab>);
+    let pane = use_hook(try_consume_context::<PaneTab>);
     let mut seen = use_signal(|| *pull.peek());
     use_effect(move || {
         let now = pull();
         if now != *seen.peek() {
             seen.set(now);
-            refresh();
+            let in_view = match (selected, pane) {
+                (Some(SelectedTab(tab)), Some(PaneTab(mine))) => *tab.peek() == mine,
+                _ => true,
+            };
+            if in_view {
+                refresh();
+            }
         }
     });
 }

@@ -7,7 +7,7 @@ use ft_types::api::{Dashboard as DashboardData, SeriesUnit};
 use ft_types::freqtrade::BotConfig;
 
 use crate::api;
-use crate::components::{ErrorView, Hero, HeroFigure, Ic, Icon, Loading, OfflineBanner, ProfitChart};
+use crate::components::{ErrorView, Hero, HeroFigure, Ic, Icon, Loading, OfflineBanner, ProfitChart, Skeleton};
 use crate::format::{self, Tone};
 use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
@@ -47,7 +47,7 @@ pub fn Dashboard() -> Element {
     rsx! {
         div { class: "screen",
             match &*data.read_unchecked() {
-                None | Some(None) => rsx! { Loading {} },
+                None | Some(None) => rsx! { Loading { kind: Skeleton::Stats } },
                 Some(Some(Err(e))) => rsx! {
                     ErrorView {
                         kind: e.kind,

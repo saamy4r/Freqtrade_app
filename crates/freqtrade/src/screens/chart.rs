@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 
 use crate::api;
-use crate::components::{ErrorView, Ic, Icon, Loading, Monogram, OfflineBanner, PriceChart};
+use crate::components::{ErrorView, Ic, Icon, Loading, Monogram, OfflineBanner, PriceChart, Skeleton};
 use crate::format::{self, Tone};
 use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
@@ -184,13 +184,13 @@ pub fn Chart() -> Element {
     rsx! {
         div { class: "screen",
             if available.is_empty() {
-                Loading {}
+                div { class: "card card--chart", Loading { kind: Skeleton::Plot } }
             } else {
                 match &*candles.read_unchecked() {
                     None | Some(None) => rsx! {
                         div { class: "card card--chart",
                             div { class: "chart-top", {picker.clone()} }
-                            Loading {}
+                            Loading { kind: Skeleton::Plot }
                         }
                     },
                     Some(Some(Err(e))) => rsx! {

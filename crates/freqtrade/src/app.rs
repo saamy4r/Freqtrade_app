@@ -1,8 +1,11 @@
 //! Root component, routing and layout.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
-use crate::components::{BottomNav, Header, Ic, Icon, Loading};
+use crate::components::{tab_index, BottomNav, Header, Ic, Icon, Loading};
 use crate::screens::{Bots, Chart, ClosedTrades, Dashboard, Logs, OpenTrades};
 use crate::state::App as AppState;
 
@@ -166,18 +169,123 @@ fn Shell() -> Element {
         } else if on_bots {
             Outlet::<Route> {}
         } else {
-            Header {}
-            main { class: "main",
-                if !has_active {
-                    // Screens are not mounted until a bot is selected. Mounting
-                    // them earlier meant each one ran its fetch with no bot id,
-                    // returned nothing, and then sat on that result.
-                    Loading {}
-                } else {
-                    Outlet::<Route> {}
+            // A full-height frame: the header stays put at the top and each
+            // tab scrolls inside its own pane, so pages can slide sideways.
+            div { class: "frame",
+                Header {}
+                main { class: "main main--tabs",
+                    if !has_active {
+                        // Screens are not mounted until a bot is selected.
+                        // Mounting them earlier meant each one ran its fetch
+                        // with no bot id, returned nothing, and then sat on
+                        // that result.
+                        div { class: "tab-pane", div { class: "screen", Loading {} } }
+                    } else {
+                        TabStack {}
+                    }
                 }
             }
             BottomNav {}
+        }
+    }
+}
+
+/// The tab whose screen is showing, for screens to check whether they are
+/// the one in view.
+#[derive(Clone, Copy)]
+pub struct SelectedTab(pub Signal<usize>);
+
+/// The tab a screen was mounted for.
+#[derive(Clone, Copy)]
+pub struct PaneTab(pub usize);
+
+/// What the tab stack remembers between renders. Plain state rather than
+/// signals: it is updated while rendering, and nothing re-renders on it.
+struct TabMemory {
+    current: usize,
+    /// The tab that was showing before, sliding out; `None` until the first
+    /// switch, so the app opens without a slide.
+    previous: Option<usize>,
+    visited: [bool; 5],
+}
+
+/// The five tab screens, kept alive once visited, laid side by side.
+///
+/// The router's outlet would unmount the old screen and mount the new one on
+/// every switch, so each switch threw away the data and showed a loader until
+/// the refetch came back. Here a screen is mounted the first time its tab is
+/// opened and kept after that, with its data, expanded rows and scroll
+/// position (each pane scrolls on its own). Server pushes still refresh
+/// screens that are out of view, so they are current when shown.
+///
+/// Switching slides the old page out one side while the new one slides in
+/// from the other, both at once and the full width, straight between the two
+/// even when tabs are skipped.
+#[component]
+fn TabStack() -> Element {
+    let route: Route = use_route();
+    let selected = tab_index(&route).unwrap_or(0);
+
+    let memory = use_hook(|| {
+        Rc::new(RefCell::new(TabMemory { current: selected, previous: None, visited: [false; 5] }))
+    });
+    let (previous, visited) = {
+        let mut m = memory.borrow_mut();
+        if m.current != selected {
+            m.previous = Some(m.current);
+            m.current = selected;
+        }
+        m.visited[selected] = true;
+        (m.previous, m.visited)
+    };
+
+    let mut shown = use_signal(|| selected);
+    use_context_provider(|| SelectedTab(shown));
+    use_effect(use_reactive!(|selected| {
+        if *shown.peek() != selected {
+            shown.set(selected);
+        }
+    }));
+
+    rsx! {
+        for index in 0..5usize {
+            if visited[index] {
+                TabPane { key: "{index}", index, motion: motion(index, selected, previous) }
+            }
+        }
+    }
+}
+
+/// The class that places a pane: entering or leaving, and from which side.
+/// Panes that take no part in the switch are parked out of sight.
+fn motion(index: usize, selected: usize, previous: Option<usize>) -> &'static str {
+    match previous {
+        None if index == selected => "tab-pane--still",
+        Some(p) if index == selected => {
+            if selected > p { "tab-pane--in-right" } else { "tab-pane--in-left" }
+        }
+        Some(p) if index == p => {
+            if selected > p { "tab-pane--out-left" } else { "tab-pane--out-right" }
+        }
+        _ => "tab-pane--parked",
+    }
+}
+
+#[component]
+fn TabPane(index: usize, motion: &'static str) -> Element {
+    use_context_provider(|| PaneTab(index));
+    let current = motion == "tab-pane--still" || motion.starts_with("tab-pane--in");
+    rsx! {
+        div {
+            class: "tab-pane {motion}",
+            "aria-hidden": if current { "false" } else { "true" },
+            match index {
+                0 => rsx! { OpenTrades {} },
+                1 => rsx! { ClosedTrades {} },
+                2 => rsx! { Dashboard {} },
+                3 => rsx! { Chart {} },
+                _ => rsx! { Logs {} },
+            }
         }
     }
 }

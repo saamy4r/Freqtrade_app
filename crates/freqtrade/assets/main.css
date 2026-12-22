@@ -24,6 +24,8 @@
   --surface-soft: #F3F1EA;
   --border: #E0DCD0;
   --divider: #ECE8DE;
+  --sk-base: #E8E4D9;
+  --sk-shine: rgba(255, 255, 255, 0.65);
   --text: #1B2420;
   --text-muted: #5C6660;
   --text-faint: #8E958F;
@@ -59,6 +61,8 @@
   --surface-soft: #121D1A;
   --border: #22312C;
   --divider: #1E2B27;
+  --sk-base: #1F2D29;
+  --sk-shine: rgba(255, 255, 255, 0.05);
   --text: #ECE8DD;
   --text-muted: #9AA59F;
   --text-faint: #6C7771;
@@ -215,29 +219,102 @@ h1, h2, p { margin: 0; }
 /* ---------- floating nav ---------- */
 
 .nav {
+  /* Inactive slot width; the active slot takes what the other four leave. */
+  --slot: 58px;
+  --spring: cubic-bezier(.3, 1.35, .5, 1);
   position: fixed; z-index: 20;
   left: 16px; right: 16px;
   bottom: calc(20px + env(safe-area-inset-bottom));
-  max-width: 600px; margin: 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
+  /* Phone proportions on wide windows too, or the active slot stretches. */
+  max-width: 440px; margin: 0 auto;
+  display: flex; align-items: center;
   padding: 6px;
   border-radius: 28px;
   background: var(--brand);
   box-shadow: var(--nav-shadow);
 }
+/* One pill behind the items, sliding to the selected one. */
+.nav__pill {
+  position: absolute; top: 6px;
+  left: calc(6px + var(--i, 0) * var(--slot));
+  width: calc(100% - 12px - 4 * var(--slot));
+  height: 44px; border-radius: 22px;
+  background: var(--on-brand);
+  box-shadow: 0 2px 8px rgba(10, 30, 25, 0.18);
+  transition: left .38s var(--spring), width .38s var(--spring);
+}
 .nav__item {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  min-width: 44px; height: 44px; border-radius: 22px;
+  position: relative; z-index: 1;
+  flex: none;
+  display: flex; align-items: center; justify-content: center; gap: 0;
+  width: var(--slot); height: 44px; padding: 0;
+  border: 0; border-radius: 22px; background: none;
   color: var(--on-brand-muted);
-  text-decoration: none;
-  font-size: 13px; font-weight: 600;
+  font: inherit; font-size: 13px; font-weight: 600;
+  overflow: hidden; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: width .38s var(--spring), gap .32s var(--spring), color .22s ease;
+}
+.nav__item .icon { transition: transform .15s ease; }
+.nav__item:active .icon { transform: scale(.88); }
+.nav__item:focus-visible { outline: 2px solid var(--on-brand); outline-offset: -2px; }
+.nav__label {
+  display: block; max-width: 0; opacity: 0;
+  overflow: hidden; white-space: nowrap;
+  transition: max-width .32s cubic-bezier(.3, 1.2, .5, 1), opacity .2s ease;
 }
 .nav__item--active {
-  padding: 0 14px;
-  background: var(--on-brand);
+  width: calc(100% - 4 * var(--slot));
+  gap: 6px;
   color: var(--brand);
 }
+.nav__item--active .nav__label { max-width: 60px; opacity: 1; }
 [data-theme="dark"] .nav__item--active { color: #17453B; }
+
+/* ---------- tab pages ---------- */
+
+/* The header stays at the top; the area under it holds one pane per tab,
+   each scrolling on its own, so a switch can slide whole pages sideways. */
+.frame {
+  height: 100vh; height: 100dvh;
+  display: flex; flex-direction: column;
+}
+.frame > .header { flex: none; width: 100%; box-sizing: border-box; }
+.main--tabs {
+  flex: 1; min-height: 0; width: 100%;
+  position: relative; overflow: hidden;
+}
+.tab-pane {
+  position: absolute; inset: 0;
+  overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.tab-pane--parked { visibility: hidden; }
+
+/* Both pages move at once, the full width, no fade. The entering page keeps
+   no fill: a transform left on it would become the containing block for its
+   fixed dialogs. The leaving page ends out of sight and hidden. */
+.tab-pane--in-right { animation: page-in-right .36s cubic-bezier(.22, .8, .24, 1); }
+.tab-pane--in-left { animation: page-in-left .36s cubic-bezier(.22, .8, .24, 1); }
+.tab-pane--out-left { animation: page-out-left .36s cubic-bezier(.22, .8, .24, 1) forwards; }
+.tab-pane--out-right { animation: page-out-right .36s cubic-bezier(.22, .8, .24, 1) forwards; }
+@keyframes page-in-right { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes page-in-left { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes page-out-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); visibility: hidden; }
+}
+@keyframes page-out-right {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav__pill, .nav__item, .nav__item .icon, .nav__label { transition: none; }
+  .tab-pane--in-right, .tab-pane--in-left { animation: none; }
+  .tab-pane--out-left, .tab-pane--out-right { animation: none; visibility: hidden; }
+}
 
 /* ---------- pull to refresh ---------- */
 
@@ -395,7 +472,42 @@ h1, h2, p { margin: 0; }
   cursor: pointer;
 }
 .row__head--static { cursor: default; }
-.row--open .row__head { padding-bottom: 0; }
+/* An open trade lifts into its own panel, washed in the coin's tint, so its
+   details read as part of it and not of the row below. */
+.row--open {
+  position: relative;
+  margin: 6px;
+  border-radius: 16px;
+  animation: row-open .22s ease-out;
+}
+.row--open::before, .row--open::after {
+  content: ""; position: absolute; inset: 0;
+  border-radius: inherit; pointer-events: none;
+}
+.row--open::before { background: var(--tint); opacity: .07; }
+.row--open::after { border: 1px solid var(--tint); opacity: .3; }
+.row--open > * { position: relative; z-index: 1; }
+/* The panel has its own edge: no rules against it. */
+.row.row--open, .row--open + .row { border-top-color: transparent; }
+/* Keep the contents where they were before the 6px inset. */
+.row--open .row__head { padding: 8px 10px 0; }
+.row--open .row__detail { padding: 14px 10px 10px; animation: detail-in .22s ease-out; }
+/* A ring on the coin, and a notch on the details pointing back up at it. */
+.row--open .mono { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--tint); }
+.row--open .prices { position: relative; background: var(--surface); }
+[data-theme="dark"] .row--open .prices { background: var(--surface-soft); }
+.row--open .prices::before {
+  content: ""; position: absolute;
+  top: -5px; left: 14px;
+  width: 12px; height: 12px;
+  background: inherit; border-radius: 2px;
+  transform: rotate(45deg);
+}
+@keyframes row-open { from { margin: 0 0; } }
+@keyframes detail-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .row--open, .row--open .row__detail { animation: none; }
+}
 .row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .row__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row__symbol { font-size: 16px; font-weight: 700; line-height: 1.25; }
@@ -897,14 +1009,71 @@ h1, h2, p { margin: 0; }
 
 .muted { color: var(--text-muted); }
 
-.spinner {
-  width: 18px; height: 18px; border-radius: 50%;
-  border: 2px solid currentColor; border-top-color: transparent;
-  animation: spin .7s linear infinite; display: inline-block;
+/* Busy, inside buttons: three dots that rise in turn. Round on purpose:
+   the squircle rule turned the old spinning ring into a spinning square. */
+.spinner, .spinner::before, .spinner::after {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+  corner-shape: round;
+  animation: dot 1s ease-in-out infinite;
 }
-.empty > .spinner { color: var(--brand); margin: 30px 0; }
-[data-theme="dark"] .empty > .spinner { color: var(--on-brand-muted); }
+.spinner {
+  position: relative; display: inline-block; flex: none;
+  margin: 0 11px; vertical-align: middle;
+  animation-delay: .15s;
+}
+.spinner::before, .spinner::after { content: ""; position: absolute; top: 0; }
+.spinner::before { left: -10px; animation-delay: 0s; }
+.spinner::after { left: 10px; animation-delay: .3s; }
+@keyframes dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: .45; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- loading skeletons ---------- */
+
+/* Outlines of the real screen, with one soft light sweeping across all of
+   them together (the gradient is fixed to the viewport, so every shape
+   shows the same band at the same moment). */
+.skeleton { display: flex; flex-direction: column; gap: 18px; animation: sk-in .3s ease-out; }
+.skeleton .hero { gap: 14px; }
+.sk {
+  display: block; flex: none; max-width: 100%;
+  border-radius: 7px;
+  background-color: var(--sk-base);
+  background-image: linear-gradient(100deg, transparent 35%, var(--sk-shine) 50%, transparent 65%);
+  background-size: 200vw 100%;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  animation: sk-sweep 1.6s ease-in-out infinite;
+}
+.sk--on-brand { --sk-base: rgba(244, 240, 229, 0.12); --sk-shine: rgba(244, 240, 229, 0.16); }
+.sk--round { border-radius: 999px; }
+.sk--circle { width: 40px; height: 40px; border-radius: 50%; corner-shape: round; }
+.sk-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.sk-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.sk-row__end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.sk-lines { display: flex; flex-direction: column; gap: 12px; padding: 18px 16px; }
+.sk-plot {
+  position: relative; height: 230px; overflow: hidden;
+  border-radius: 12px;
+  background: repeating-linear-gradient(to bottom, transparent 0 45px, var(--divider) 45px 46px);
+}
+.sk-plot__line { position: absolute; inset: 20px 0; width: 100%; height: calc(100% - 40px); }
+.sk-plot__line path {
+  fill: none; stroke: var(--sk-base); stroke-width: 3; stroke-linecap: round;
+  stroke-dasharray: 900; animation: sk-draw 2.4s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position: -100vw 0; } to { background-position: 100vw 0; } }
+@keyframes sk-in { from { opacity: 0; } }
+@keyframes sk-draw {
+  0% { stroke-dashoffset: 900; }
+  55%, 100% { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk, .sk-plot__line path, .spinner, .spinner::before, .spinner::after, .skeleton { animation: none; }
+}
 
 /* ---------- dialogs ---------- */
 
@@ -1042,5 +1211,5 @@ code {
   .screen { padding-left: 14px; padding-right: 14px; }
   .hero__number { font-size: 32px; }
   .hero__number--small { font-size: 28px; }
-  .nav__item--active { padding: 0 10px; }
+  .nav { --slot: 52px; }
 }

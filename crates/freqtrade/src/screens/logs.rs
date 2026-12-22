@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use ft_types::freqtrade::{LogEntry, LogSeverity};
 
 use crate::api;
-use crate::components::{ErrorView, Ic, Icon, Loading, OfflineBanner};
+use crate::components::{ErrorView, Ic, Icon, Loading, OfflineBanner, Skeleton};
 use crate::format;
 use crate::screens::loader::{synced_label, use_pull_refresh};
 use crate::state::App;
@@ -56,7 +56,7 @@ pub fn Logs() -> Element {
     rsx! {
         div { class: "screen",
             match &*data.read_unchecked() {
-                None | Some(None) => rsx! { Loading {} },
+                None | Some(None) => rsx! { Loading { kind: Skeleton::Lines } },
                 Some(Some(Err(e))) => rsx! {
                     ErrorView {
                         kind: e.kind,
